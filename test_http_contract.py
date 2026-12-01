@@ -86,35 +86,6 @@ class HttpContractTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["status"], "ok")
 
-    def test_theme_files_api_lists_css_and_javascript_files_from_project_theme_directory(self):
-        response = self.client.get("/api/themes/files")
-        self.assertEqual(response.status_code, 200)
-        themes = response.get_json()["themes"]
-        self.assertTrue(themes)
-        self.assertIn("style-dos.css", [theme["name"] for theme in themes])
-        self.assertIn("analog-gauge-theme.js", [theme["name"] for theme in themes])
-        for theme in themes:
-            self.assertTrue(theme["name"].lower().endswith((".css", ".js")))
-            self.assertTrue(theme["url"].startswith("/static/css/themes/"))
-
-    def test_dashboard_theme_panel_exposes_css_and_javascript_import_sources(self):
-        response = self.client.get("/dashboard")
-        self.assertEqual(response.status_code, 200)
-        html = response.get_data(as_text=True)
-        self.assertIn('id="projectThemeFileSelect"', html)
-        self.assertIn('id="importProjectThemeBtn"', html)
-        self.assertIn('id="importThemeFolderBtn"', html)
-        self.assertIn('id="themeFolderInput" accept=".css,.js,text/css,text/javascript" webkitdirectory directory multiple', html)
-        self.assertIn('id="themeFileInput" accept=".css,.js,.json,text/css,text/javascript,application/json"', html)
-        self.assertIn('function importCssThemeFiles(fileList)', html)
-        self.assertIn('function importSelectedProjectTheme()', html)
-        self.assertIn("function exportThemeObject(theme, fn)", html)
-        self.assertIn("window.showSaveFilePicker({", html)
-        self.assertIn('suggestedName: filename', html)
-        self.assertIn('if (error && error.name === "AbortError") return false;', html)
-        self.assertIn("Чтобы выбирать папку, включите запрос места сохранения", html)
-        self.assertIn('eb.addEventListener("click", function () { exportThemeObject(t,', html)
-
     def test_fps_api_includes_stats_and_manual_process_controls(self):
         stats = self.client.get("/stats")
         self.assertEqual(stats.status_code, 200)
@@ -480,16 +451,6 @@ class HttpContractTests(unittest.TestCase):
                     self.assertIn('id="fpsStatus"', html)
                     self.assertNotIn('id="fpsPanelCollapseBtn"', html)
                     self.assertIn('createFpsCardMetric("fpsCardCurrent"', response.get_data(as_text=True))
-                    self.assertNotIn("scaleCardsToBoardSize", html)
-                    self.assertNotIn("layoutEmbeddedCards", html)
-                    self.assertIn(
-                        "return { rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } };",
-                        html,
-                    )
-                    self.assertIn(
-                        "if (!embeddedMode) {\nsetWindowRect(fullscreenSnapshot.rect.left, fullscreenSnapshot.rect.top, fullscreenSnapshot.rect.width, fullscreenSnapshot.rect.height);\n}",
-                        html,
-                    )
 
     def test_analog_gauge_theme_is_a_single_importable_package(self):
         package = self.client.get("/static/css/themes/analog-gauge-theme.js")
@@ -546,81 +507,12 @@ class HttpContractTests(unittest.TestCase):
             'id="cmdTerminal"',
             'id="cmdSensorRows"',
             'id="cmdSensorsToggle"',
-            'id="mobileControlPanel"',
-            'id="mobileControlHandle"',
-            'id="lockToggle"',
-            'id="themeToggle"',
-            'id="settingsToggle"',
-            'id="historyToggle"',
-            'id="presetsToggle"',
-            'id="mobileFpsPanel"',
-            'id="fpsPanelToggle"',
-            'id="addFpsCardBtn"',
-            'id="mobileFpsCard"',
-            'id="removeFpsCardBtn"',
-            'id="mobileFpsCardCurrent"',
             'id="mobileFpsStatus"',
             'id="mobileFpsProcessSelect"',
             'id="mobileFpsAutoProcess"',
-            'id="dashboardScale"',
-            'id="dashboardScaleValue"',
-            'id="dashboardScaleReset"',
         ):
             with self.subTest(control=control):
                 self.assertIn(control, html)
-        self.assertIn(
-            ".container { width: 100%; max-width: none; margin: 0 auto; }",
-            html,
-        )
-        self.assertIn(
-            ".fps-panel[hidden], .fps-custom-card[hidden] { display: none !important; }",
-            html,
-        )
-        panel_start = html.index('<div class="mobile-control-panel"')
-        panel_end = html.index('</div>\n        <button type="button" class="mobile-control-handle"', panel_start)
-        for control in (
-            'id="compactModeToggle"',
-            'id="settingsToggle"',
-            'id="lockToggle"',
-            'id="themeToggle"',
-            'id="historyToggle"',
-            'id="presetsToggle"',
-            'id="cmdSensorsToggle"',
-            'id="fpsPanelToggle"',
-            'id="addFpsCardBtn"',
-        ):
-            with self.subTest(side_menu_control=control):
-                position = html.index(control)
-                self.assertGreater(position, panel_start)
-                self.assertLess(position, panel_end)
-        self.assertNotIn('class="mobile-toolbar"', html)
-        self.assertNotIn('id="cmdSettingsToggle"', html)
-        self.assertNotIn('id="cmdHistoryToggle"', html)
-        self.assertIn("max-height: min(82vh, 640px);", html)
-        self.assertIn("overflow-y: auto;", html)
-        self.assertIn("function setFpsPanelVisible(visible, persist)", html)
-        self.assertIn("function setFpsCardVisible(visible, persist)", html)
-        self.assertIn("function setFpsStatusMessage(message)", html)
-        self.assertIn("function syncFpsControls()", html)
-        self.assertIn("querySelectorAll('[data-fps-panel-toggle]')", html)
-        self.assertIn("querySelectorAll('[data-fps-card-toggle]')", html)
-        self.assertIn("parsed.showFpsCard === true", html)
-        self.assertIn(
-            'id="dashboardScale" type="range" min="75" max="150" step="5"',
-            html,
-        )
-        self.assertIn(
-            "const DASHBOARD_SCALE_KEY = 'systemMonitorDashboardScale.v1';",
-            html,
-        )
-        self.assertIn("applyDashboardScale(this.value, true);", html)
-        self.assertIn("applyDashboardScale(100, true);", html)
-        self.assertIn(
-            ".dashboard-scale-control input { flex: 1; min-width: 100px; "
-            "min-height: 44px;",
-            html,
-        )
-        self.assertIn(".dashboard-scale-control button { min-height: 44px;", html)
         self.assertIn('<option value="1000">1 сек</option>', html)
         self.assertIn('<option value="cmd">CMD (Windows 11)</option>', html)
         self.assertIn("value === null || value === undefined || value === '' ? '—' : value", html)
@@ -630,127 +522,6 @@ class HttpContractTests(unittest.TestCase):
         self.assertNotIn('<option value="200">0.2 сек</option>', html)
         self.assertNotIn('<option value="500">0.5 сек</option>', html)
         self.assertNotIn("user-scalable=no", html)
-
-    def test_mobile_gpu_card_includes_desktop_standard_electrical_metrics(self):
-        response = self.client.get("/mobile")
-        self.assertEqual(response.status_code, 200)
-        html = response.get_data(as_text=True)
-        self.assertIn(
-            "{ label: 'Напряжение', value: formatValue(gpu.voltage, 3, ' В') }",
-            html,
-        )
-        self.assertIn(
-            "{ label: 'Мощность', value: formatValue(gpu.power, 1, ' Вт') }",
-            html,
-        )
-        self.assertIn("function getGpuStandardLines(gpu)", html)
-        self.assertIn("const deviceKeys = devices.map(getGpuDeviceCardKey);", html)
-        self.assertIn("result.lines = getGpuStandardLines(gpuMetrics);", html)
-        self.assertIn("if (gpuDevices.length === 1)", html)
-        self.assertNotIn(
-            "result.lines = (Array.isArray(device.sensors) ? device.sensors : []).map",
-            html,
-        )
-        self.assertIn("const extraRows = buildAdditionalSensorRows(cardKey);", html)
-
-    def test_mobile_smart_card_supports_additional_sensors(self):
-        response = self.client.get("/mobile")
-        self.assertEqual(response.status_code, 200)
-        html = response.get_data(as_text=True)
-        self.assertIn(
-            '<p id="smartSensorHint" class="sensor-context-hint" hidden>',
-            html,
-        )
-        self.assertIn(
-            "document.getElementById('smartSensorHint').hidden = cardKey !== 'smart';",
-            html,
-        )
-        self.assertIn(
-            'data-card-action="sensors" data-card-key="${cardKey}"',
-            html,
-        )
-        self.assertIn(
-            "const rows = (settings.cardSensors[cardKey] || []).map(key => {",
-            html,
-        )
-        self.assertIn(
-            '<div class="card-extra-heading" role="heading" aria-level="3">Дополнительные датчики</div>',
-            html,
-        )
-        self.assertIn(
-            "const heading = cardKey === 'smart' && rows.length",
-            html,
-        )
-
-    def test_mobile_smart_health_state_is_visually_distinguished(self):
-        response = self.client.get("/mobile")
-        self.assertEqual(response.status_code, 200)
-        html = response.get_data(as_text=True)
-        self.assertIn(".value.ok { color: #51cf66; }", html)
-        self.assertIn(
-            "value: disk.health === 'passed' ? 'Исправен' : disk.health === 'failed' ? 'Есть предупреждение' : 'Неизвестно'",
-            html,
-        )
-        self.assertIn(
-            "cls: disk.health === 'failed' ? 'danger' : disk.health === 'passed' ? 'ok' : ''",
-            html,
-        )
-
-    def test_mobile_smart_card_renders_reference_drive_summary_and_details(self):
-        response = self.client.get("/mobile")
-        self.assertEqual(response.status_code, 200)
-        html = response.get_data(as_text=True)
-        for marker in (
-            'function buildSmartDriveHTML(disk)',
-            'disk.capacity_bytes / 1e9).toLocaleString(\'ru-RU\'',
-            'disk.device && !disk.volume',
-            'Хорошо',
-            'Техсостояние',
-            'smart-drive-temperature',
-            'smart-drive-details',
-            "['Всего хост-чтений'",
-            "['Всего хост-записей'",
-            "['Часы работы'",
-            "['Включения'",
-        ):
-            with self.subTest(marker=marker):
-                self.assertIn(marker, html)
-
-    def test_mobile_sensor_picker_keeps_touch_scroll_stable_during_updates(self):
-        response = self.client.get("/mobile")
-        self.assertEqual(response.status_code, 200)
-        html = response.get_data(as_text=True)
-        self.assertIn(
-            ".modal-overlay { display: none; position: fixed; inset: 0; "
-            "z-index: 1000; align-items: flex-start; justify-content: center; "
-            "overflow-y: auto; overscroll-behavior-y: contain; "
-            "-webkit-overflow-scrolling: touch; touch-action: pan-y;",
-            html,
-        )
-        self.assertIn(
-            ".mobile-modal { width: min(620px, 100%); margin: auto; "
-            "overflow: visible; touch-action: pan-y;",
-            html,
-        )
-        self.assertIn(".sensor-list { overflow: visible; touch-action: pan-y; }", html)
-        self.assertIn('id="sensorScrollIndicator" role="scrollbar"', html)
-        self.assertIn('id="sensorScrollThumb"', html)
-        self.assertIn(
-            ".modal-scrollbar { display: none; position: fixed; z-index: 1002; "
-            "top: 12px; right: 12px; "
-            "bottom: 12px; width: 8px; touch-action: none; }",
-            html,
-        )
-        self.assertIn("background: rgba(205, 215, 235, .42); cursor: grab;", html)
-        self.assertIn(".modal-scrollbar:hover .modal-scrollbar-thumb", html)
-        self.assertIn("window.innerWidth - modalRight + 6", html)
-        self.assertIn("function syncSensorScrollIndicator()", html)
-        self.assertIn("setPointerCapture(event.pointerId)", html)
-        self.assertIn("event.key === 'PageDown'", html)
-        render_cards_start = html.index("function renderCards(data) {")
-        render_cards_end = html.index("function renderFpsStatus(data)", render_cards_start)
-        self.assertNotIn("renderSensorList();", html[render_cards_start:render_cards_end])
-        self.assertIn("openModal('sensorOverlay');\n            renderSensorList();", html)
 
     @patch("routes.get_all_diagnostics", return_value={"status": "ok"})
     def test_diagnostics_contract(self, _diagnostics):

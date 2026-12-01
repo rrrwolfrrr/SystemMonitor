@@ -1077,6 +1077,49 @@ body { padding: 8px; }
 }
 .env-warning .icon { font-size: 20px; }
 .env-warning.danger { border-color: #dc3545; background: #f8d7da; }
+/* SM_AUTOHIDE_SCROLLBAR_V2 — полоса полностью исчезает и появляется у края */
+.board,
+html.embedded-dashboard .board {
+  overflow-y: auto;
+  scrollbar-gutter: auto;
+  scrollbar-width: none;
+}
+.board::-webkit-scrollbar { width: 0; height: 0; }
+.board.sm-scrollbar-visible {
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent) rgba(127,127,127,.16);
+}
+.board.sm-scrollbar-visible::-webkit-scrollbar { width: 10px; height: 10px; }
+.board.sm-scrollbar-visible::-webkit-scrollbar-track { background: rgba(127,127,127,.16); }
+.board.sm-scrollbar-visible::-webkit-scrollbar-thumb {
+  background: var(--accent);
+  border: 2px solid var(--window-bg);
+  border-radius: 8px;
+}
+.board.sm-scrollbar-visible::-webkit-scrollbar-corner { background: transparent; }
+
+
+/* SM_AUTOHIDE_RESIZE_HANDLES_V1 — метки ресайза скрыты до наведения */
+.window-resize-handle {
+  opacity: 0 !important;
+  transition: opacity .16s ease;
+}
+.window.sm-resize-handles-visible .window-resize-handle {
+  opacity: .6 !important;
+}
+.window.sm-resize-handles-visible .window-resize-handle:hover {
+  opacity: 1 !important;
+}
+
+
+/* SM_WINDOW_CONTROLS_V1 — кнопки управления окном + блокировка */
+#smMaximizeBrowserBtn, #smWindowLockBtn { white-space: nowrap; }
+.sm-btn-active { outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 700; }
+.window.sm-window-locked .window-resize-handle { pointer-events: none !important; }
+html.embedded-dashboard #smMaximizeBrowserBtn,
+html.embedded-dashboard #smWindowLockBtn,
+body.terminal-mode #smMaximizeBrowserBtn,
+body.terminal-mode #smWindowLockBtn { display: none !important; }
 
 </style>
 </head>
@@ -1538,7 +1581,8 @@ var COMPACT_VIEW_KEY = "systemMonitorDashboardCompact.v1";
 var DASHBOARD_SCALE_KEY = "systemMonitorDashboardScale.v1";
 function normalizeDashboardScale(value) { var scale = Number(value); if (!Number.isFinite(scale)) return 100; return Math.max(75, Math.min(150, Math.round(scale / 5) * 5)); }
 function getDashboardScale() { try { var saved = localStorage.getItem(DASHBOARD_SCALE_KEY); return normalizeDashboardScale(saved === null ? 100 : saved); } catch (e) { console.error("Не удалось загрузить масштаб Dashboard:", e); return 100; } }
-function applyDashboardScale(value, persist) { var scale = normalizeDashboardScale(value), input = document.getElementById("dashboardScale"), output = document.getElementById("dashboardScaleValue"); document.documentElement.style.zoom = scale + "%"; if (input) input.value = String(scale); if (output) output.value = scale + "%"; if (persist) { try { localStorage.setItem(DASHBOARD_SCALE_KEY, String(scale)); } catch (e) { console.error("Не удалось сохранить масштаб Dashboard:", e); } } return scale; }
+var dashboardScaleFactor = 1;
+function applyDashboardScale(value, persist) { var scale = normalizeDashboardScale(value), input = document.getElementById("dashboardScale"), output = document.getElementById("dashboardScaleValue"); dashboardScaleFactor = scale / 100; ["grid", "fpsPanel", "errorBanner", "temperatureAlertBanner"].forEach(function (id) { var node = document.getElementById(id); if (node) node.style.zoom = scale + "%"; }); if (input) input.value = String(scale); if (output) output.value = scale + "%"; if (persist) { try { localStorage.setItem(DASHBOARD_SCALE_KEY, String(scale)); } catch (e) { console.error("Не удалось сохранить масштаб Dashboard:", e); } } return scale; }
 var CARD_META = {
 cpu: { title: "CPU", icon: "💻" },
 gpu: { title: "GPU", icon: "🎮" },
@@ -1583,7 +1627,6 @@ var activeBoardView = null;
 var activeThemeExtension = null;
 var customSelection = new Set();
 var currentCardSettingsId = null;
-var currentAnalogGaugeId = null;
 var ws = null;
 var reconnectTimer = null;
 var pollingTimer = null;
@@ -2025,34 +2068,6 @@ list.appendChild(row);
 }
 function openSourcesPanel() { renderSourcesList(); openModal("sourcesPanel", "sourcesOverlay"); }
 function closeSourcesPanel() { closeModal("sourcesPanel", "sourcesOverlay"); }
-function normalizeAnalogGaugeSettings(items) {
-if (!Array.isArray(items)) return [];
-var seen = new Set();
-return items.filter(function (item) {
-if (!item || typeof item !== "object" || typeof item.id !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(item.id) || seen.has(item.id) || typeof item.sensorKey !== "string" || !item.sensorKey || item.sensorKey.length > 1200) return false;
-seen.add(item.id);
-return true;
-}).slice(0, 60).map(function (item) {
-var minimum = Number(item.min), maximum = Number(item.max);
-if (item.min === null || item.min === undefined || !Number.isFinite(minimum)) minimum = 0;
-if (item.max === null || item.max === undefined || !Number.isFinite(maximum)) maximum = 100;
-if (minimum >= maximum) { minimum = 0; maximum = 100; }
-var sourceId = typeof item.sourceId === "string" && item.sourceId ? item.sourceId : "local";
-if (!dataSources.some(function (source) { return source.id === sourceId; })) sourceId = "local";
-var size = Number(item.size);
-if (!Number.isFinite(size)) size = 360;
-size = Math.max(240, Math.min(640, Math.round(size / 20) * 20));
-return {
-id: item.id,
-name: typeof item.name === "string" && item.name.trim() ? item.name.trim().slice(0, 80) : "Стрелочный индикатор",
-sourceId: sourceId,
-sensorKey: item.sensorKey,
-min: minimum,
-max: maximum,
-size: size
-};
-});
-}
 function loadState(rawOverride) {
 var result = defaultState();
 try {
@@ -2479,7 +2494,7 @@ ev.preventDefault(); try { card.setPointerCapture(ev.pointerId); } catch (e) {}
 bringToFront(card);
 var sx = ev.clientX, sy = ev.clientY, sl = card.offsetLeft, st = card.offsetTop, startScrollTop = board.scrollTop;
 card.classList.add("dragging");
-function setDragPosition(e) { var nl = snapValue(sl + (e.clientX - sx)), nt = snapValue(st + (e.clientY - sy) + (board.scrollTop - startScrollTop)); card.style.left = Math.max(0, nl) + "px"; card.style.top = Math.max(0, nt) + "px"; }
+function setDragPosition(e) { var z = dashboardScaleFactor || 1; var nl = snapValue(sl + (e.clientX - sx) / z), nt = snapValue(st + (e.clientY - sy) / z + (board.scrollTop - startScrollTop)); card.style.left = Math.max(0, nl) + "px"; card.style.top = Math.max(0, nt) + "px"; }
 function onMove(e) {
 setDragPosition(e);
 adjustBoardHeight();
@@ -2509,7 +2524,7 @@ try { handle.setPointerCapture(ev.pointerId); } catch (e) {}
 bringToFront(card);
 var dir = handle.dataset.dir || "", sx = ev.clientX, sy = ev.clientY, sl = card.offsetLeft, st = card.offsetTop, sw = card.offsetWidth, sh = card.offsetHeight, minW = 220, minH = 140;
 function onMove(e) {
-var dx = e.clientX - sx, dy = e.clientY - sy, nl = sl, nt = st, nw = sw, nh = sh;
+var z = dashboardScaleFactor || 1; var dx = (e.clientX - sx) / z, dy = (e.clientY - sy) / z, nl = sl, nt = st, nw = sw, nh = sh;
 if (dir.includes("e")) { nw = snapValue(sw + dx); }
 if (dir.includes("s")) { nh = snapValue(sh + dy); }
 if (dir.includes("w")) { nw = snapValue(sw - dx); nl = sl + sw - nw; }
@@ -2528,6 +2543,7 @@ var win = document.querySelector(".window");
 if (!win) return;
 var viewportMargin = 12;
 var embeddedMode = new URLSearchParams(window.location.search).get("embedded") === "1";
+var windowMaximized = true;
 function getViewportBounds() {
 return { left: viewportMargin, top: viewportMargin, right: Math.max(viewportMargin + 1, window.innerWidth - viewportMargin), bottom: Math.max(viewportMargin + 1, window.innerHeight - viewportMargin) };
 }
@@ -2563,8 +2579,30 @@ return win.getBoundingClientRect();
 }
 function saveWindowRect() {
 var rect = win.getBoundingClientRect();
-localStorage.setItem(WINDOW_SIZE_KEY, JSON.stringify({ w: rect.width, h: rect.height, x: rect.left, y: rect.top }));
+localStorage.setItem(WINDOW_SIZE_KEY, JSON.stringify({ w: rect.width, h: rect.height, x: rect.left, y: rect.top, max: windowMaximized }));
 }
+function maximizeWindow() {
+var bounds = getViewportBounds();
+setWindowRect(bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top);
+windowMaximized = true;
+}
+/* SM_WINDOW_CONTROLS_API_V1 */
+var smRestoreRect = null;
+window.smWindowControls = {
+toggle: function () {
+if (windowMaximized) {
+windowMaximized = false;
+if (smRestoreRect) { setWindowRect(smRestoreRect.left, smRestoreRect.top, smRestoreRect.width, smRestoreRect.height); }
+else { var b = getViewportBounds(); var w = Math.round((b.right - b.left) * 0.8), h = Math.round((b.bottom - b.top) * 0.8); setWindowRect(b.left + Math.round((b.right - b.left - w) / 2), b.top + Math.round((b.bottom - b.top - h) / 2), w, h); }
+} else {
+var r = win.getBoundingClientRect(); smRestoreRect = { left: r.left, top: r.top, width: r.width, height: r.height };
+maximizeWindow();
+}
+try { saveWindowRect(); } catch (e) {}
+},
+isMaximized: function () { return windowMaximized; }
+};
+
 function sizeWindowToEmbeddedViewport() {
 win.classList.add("window-resizable");
 board.style.minHeight = "0";
@@ -2681,6 +2719,8 @@ try { handle.releasePointerCapture(e.pointerId); } catch (e) {}
 handle.removeEventListener("pointermove", onMove);
 handle.removeEventListener("pointerup", onUp);
 handle.removeEventListener("pointercancel", onUp);
+windowMaximized = false;
+windowMaximized = false;
 try { saveWindowRect(); } catch (e) {}
 saveLayout();
 }
@@ -2689,34 +2729,37 @@ handle.addEventListener("pointerup", onUp);
 handle.addEventListener("pointercancel", onUp);
 });
 });
-// Восстанавливаем сохранённый размер окна
+// Восстанавливаем сохранённый размер окна.
+// ФИКС: в браузерном режиме окно по умолчанию развёрнуто на весь viewport.
+// Плавающий размер сохраняется только если пользователь сам менял его (max:false).
 try {
 var saved = localStorage.getItem(WINDOW_SIZE_KEY);
 if (!saved) saved = localStorage.getItem(LEGACY_WINDOW_SIZE_KEY);
-if (saved) {
-var sz = JSON.parse(saved);
-if (sz.w && sz.h) {
+var sz = saved ? JSON.parse(saved) : null;
+if (sz && sz.max === false && sz.w && sz.h) {
 var bounds = getViewportBounds(), width = Math.min(Number(sz.w), bounds.right - bounds.left), height = Math.min(Number(sz.h), bounds.bottom - bounds.top);
-var x = bounds.left + (bounds.right - bounds.left - width) / 2;
-var y = bounds.top + (bounds.bottom - bounds.top - height) / 2;
-setWindowRect(Math.max(bounds.left, Math.min(x, bounds.right - width)), Math.max(bounds.top, Math.min(y, bounds.bottom - height)), width, height);
-saveWindowRect();
-}
+var x = Math.max(bounds.left, Math.min(Number(sz.x) || bounds.left, bounds.right - width));
+var y = Math.max(bounds.top, Math.min(Number(sz.y) || bounds.top, bounds.bottom - height));
+windowMaximized = false;
+setWindowRect(x, y, width, height);
 } else {
-var bounds = getViewportBounds(), initialRect = win.getBoundingClientRect();
-var initialWidth = Math.min(initialRect.width, bounds.right - bounds.left);
-var initialHeight = Math.min(initialRect.height, bounds.bottom - bounds.top);
-var initialX = bounds.left + (bounds.right - bounds.left - initialWidth) / 2;
-var initialY = bounds.top + (bounds.bottom - bounds.top - initialHeight) / 2;
-setWindowRect(initialX, initialY, initialWidth, initialHeight);
+maximizeWindow();
 }
-} catch (e) {}
+saveWindowRect();
+} catch (e) { try { maximizeWindow(); } catch (e2) {} }
 window.addEventListener("resize", function () {
 if (document.fullscreenElement === fullscreenTarget) return;
 if (win.style.position === "fixed") {
-centerWindowInViewport();
+if (windowMaximized) maximizeWindow(); else centerWindowInViewport();
 try { saveWindowRect(); } catch (e) {}
 }
+});
+// Двойной клик по заголовку окна — развернуть / вернуть плавающий размер.
+var titlebarEl = win.querySelector(".titlebar");
+if (titlebarEl) titlebarEl.addEventListener("dblclick", function (ev) {
+if (ev.target.closest("button, input, select, textarea, a, summary")) return;
+if (window.smWindowControls) { window.smWindowControls.toggle(); }
+saveLayout();
 });
 }
 function getBody(t) { return activeRenderBodyId === t ? activeRenderBody : document.getElementById("card-body-" + t); }
@@ -3183,7 +3226,6 @@ await Promise.all(dataSources.map(async function (source) {
 try { onData(await fetchSource(source), source.id); }
 catch (error) {
 sourceErrors[source.id] = error.message || String(error);
-updateAnalogGauges(source.id);
 console.error("Ошибка получения данных с источника " + source.name + ":", error);
 renderDashboardTabs();
 var sourcesPanel = document.getElementById("sourcesPanel");
@@ -3199,7 +3241,7 @@ remotePollingActive = true;
 try {
 await Promise.all(dataSources.filter(function (source) { return !source.local; }).map(async function (source) {
 try { onData(await fetchSource(source), source.id); }
-catch (error) { sourceErrors[source.id] = error.message || String(error); updateAnalogGauges(source.id); console.error("Ошибка получения данных с источника " + source.name + ":", error); renderDashboardTabs(); var sourcesPanel = document.getElementById("sourcesPanel"); if (sourcesPanel && !sourcesPanel.classList.contains("hidden")) renderSourcesList(); }
+catch (error) { sourceErrors[source.id] = error.message || String(error); console.error("Ошибка получения данных с источника " + source.name + ":", error); renderDashboardTabs(); var sourcesPanel = document.getElementById("sourcesPanel"); if (sourcesPanel && !sourcesPanel.classList.contains("hidden")) renderSourcesList(); }
 }));
 } finally { remotePollingActive = false; }
 }
@@ -3904,7 +3946,6 @@ document.getElementById("customOverlay").addEventListener("click", closeCustomPa
 document.getElementById("customSearch").addEventListener("input", renderCustomSensorList);
 document.getElementById("customTypeFilter").addEventListener("change", renderCustomSensorList);
 document.getElementById("customDeviceFilter").addEventListener("change", renderCustomSensorList);
-var customTypeFilter = document.getElementById("customTypeFilter");
 var cardSettingsTypeFilter = document.getElementById("cardSettingsTypeFilter");
 var customTypeFilter = document.getElementById("customTypeFilter");
 if (cardSettingsTypeFilter) {
@@ -3970,6 +4011,87 @@ if (itpb) itpb.addEventListener("click", function () { if (tpfi) tpfi.click(); }
 if (tpfi) tpfi.addEventListener("change", function () { var f = this.files && this.files[0]; if (f) importThemesAndPresetsFromFile(f); this.value = ""; });
 window.addEventListener("resize", adjustBoardHeight);
 }
+
+
+/* SM_FLOW_LAYOUT_V2 start */
+var smFlowPending = false;
+function smFlowBoardMetrics() {
+  var board = document.getElementById("grid");
+  if (!board) return null;
+  var cs = getComputedStyle(board);
+  var padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
+  return { board: board, avail: Math.max(100, board.clientWidth - padL - padR) };
+}
+function smFlowIsFirstLaunch() {
+  try {
+    var raw = localStorage.getItem(LAYOUT_KEY);
+    if (!raw) return true;
+    var obj = JSON.parse(raw);
+    return !obj || Object.keys(obj).length === 0;
+  } catch (e) { return true; }
+}
+function smFlowOverflows() {
+  var m = smFlowBoardMetrics(); if (!m) return false;
+  var cards = m.board.querySelectorAll(".card");
+  var maxRight = 0;
+  for (var i = 0; i < cards.length; i++) { var r = cards[i].offsetLeft + cards[i].offsetWidth; if (r > maxRight) maxRight = r; }
+  return maxRight > m.avail + 2;
+}
+function smFlowLayoutReflow() {
+  var m = smFlowBoardMetrics(); if (!m) return;
+  var board = m.board, avail = m.avail;
+  var cards = Array.prototype.slice.call(board.querySelectorAll(".card"));
+  if (!cards.length) return;
+  var stdW = cards[0].offsetWidth || 300;
+  var gap = 12;
+  if (cards.length > 1) { var g = cards[1].offsetLeft - (cards[0].offsetLeft + cards[0].offsetWidth); if (g > 0 && g < 200) gap = g; }
+  var cols = Math.max(1, Math.floor((avail + gap) / (stdW + gap)));
+  var y = 0, idx = 0;
+  while (idx < cards.length) {
+    var row = cards.slice(idx, idx + cols);
+    var n = row.length;
+    var base = n * stdW + (n - 1) * gap;
+    var leftover = avail - base;
+    var w = stdW;
+    if (leftover > 0 && leftover < stdW) w = stdW + leftover / n;
+    var x = 0, maxH = 0;
+    for (var i = 0; i < n; i++) {
+      var el = row[i];
+      var key = el.id.indexOf("card-") === 0 ? el.id.slice(5) : el.id;
+      var h = el.offsetHeight || 220;
+      var z = (layout[key] && layout[key].z) || (idx + i + 1);
+      el.style.left = Math.round(x) + "px";
+      el.style.top = Math.round(y) + "px";
+      el.style.width = Math.round(w) + "px";
+      el.style.height = Math.round(h) + "px";
+      el.style.zIndex = z;
+      layout[key] = { left: Math.round(x), top: Math.round(y), width: Math.round(w), height: Math.round(h), z: z };
+      x += w + gap; if (h > maxH) maxH = h;
+    }
+    y += maxH + gap; idx += n;
+  }
+  try { if (typeof saveLayout === "function") saveLayout(); else localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) {}
+  if (typeof adjustBoardHeight === "function") adjustBoardHeight();
+}
+smFlowPending = smFlowIsFirstLaunch();
+var smFlowOrigMakeResizable = makeWindowResizable;
+makeWindowResizable = function () {
+  var r = smFlowOrigMakeResizable.apply(this, arguments);
+  requestAnimationFrame(function () { requestAnimationFrame(function () {
+    if (smFlowPending) { smFlowPending = false; smFlowLayoutReflow(); }
+    else if (smFlowOverflows()) { smFlowLayoutReflow(); }
+  }); });
+  return r;
+};
+var smFlowOrigResetLayout = resetLayout;
+resetLayout = function () {
+  var r = smFlowOrigResetLayout.apply(this, arguments);
+  smFlowPending = false;
+  smFlowLayoutReflow();
+  return r;
+};
+/* SM_FLOW_LAYOUT_V2 end */
+
 function init() {
 ensureDashboardTabs();
 try { localStorage.setItem(ACTIVE_TAB_KEY, activeTabId); } catch (e) { console.error("Не удалось сохранить активную вкладку:", e); }
@@ -4152,6 +4274,206 @@ function updateSourceBadges(sources) {
   </a>
   <span class="coffee-caption">на развитие программы ❤️</span>
 </div>
+
+
+<script>
+/* SM_AUTOHIDE_SCROLLBAR_V2 — проявление полосы у правого края доски */
+(function () {
+  "use strict";
+  var SHOW_DISTANCE = 36;   // px от правого края доски
+  var HIDE_DELAY = 700;     // ms до скрытия после ухода курсора / конца прокрутки
+  var board = document.getElementById("grid") || document.querySelector(".board");
+  if (!board) return;
+
+  var hideTimer = null, near = false, scrolling = false, dragging = false;
+  var raf = 0, lastX = -9999, lastY = -9999;
+
+  function setVisible(on) { board.classList.toggle("sm-scrollbar-visible", !!on); }
+  function cancelHide() { if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } }
+  function scheduleHide() {
+    cancelHide();
+    hideTimer = setTimeout(function () {
+      hideTimer = null;
+      if (!near && !scrolling && !dragging) setVisible(false);
+    }, HIDE_DELAY);
+  }
+  function isNearRightEdge(x, y) {
+    var r = board.getBoundingClientRect();
+    var insideY = y >= r.top && y <= r.bottom;
+    var dist = r.right - x;
+    return insideY && dist >= -6 && dist <= SHOW_DISTANCE;
+  }
+  function updateFromPointer(x, y) {
+    near = isNearRightEdge(x, y);
+    if (near) { cancelHide(); setVisible(true); }
+    else scheduleHide();
+  }
+
+  document.addEventListener("pointermove", function (e) {
+    lastX = e.clientX; lastY = e.clientY;
+    if (raf) return;
+    raf = requestAnimationFrame(function () {
+      raf = 0;
+      updateFromPointer(lastX, lastY);
+    });
+  }, { passive: true });
+
+  board.addEventListener("pointerleave", function () { near = false; scheduleHide(); });
+
+  board.addEventListener("scroll", function () {
+    scrolling = true;
+    setVisible(true);
+    cancelHide();
+    hideTimer = setTimeout(function () {
+      hideTimer = null;
+      scrolling = false;
+      if (!near && !dragging) setVisible(false);
+    }, HIDE_DELAY);
+  }, { passive: true });
+
+  board.addEventListener("pointerdown", function (e) {
+    if (isNearRightEdge(e.clientX, e.clientY)) {
+      dragging = true;
+      cancelHide();
+      setVisible(true);
+    }
+  });
+  function endDrag() { if (dragging) { dragging = false; scheduleHide(); } }
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+
+  window.addEventListener("resize", function () { updateFromPointer(lastX, lastY); });
+})();
+</script>
+
+
+<script>
+/* SM_AUTOHIDE_RESIZE_HANDLES_V1 — проявление меток ресайза у края окна */
+(function () {
+  "use strict";
+  var SHOW_DISTANCE = 28;   // px от края окна
+  var HIDE_DELAY = 600;     // ms до скрытия после ухода курсора
+  var win = document.querySelector(".window");
+  if (!win) return;
+  if (document.documentElement.classList.contains("embedded-dashboard")) return;
+
+  var hideTimer = null, near = false, dragging = false;
+  var raf = 0, lastX = -9999, lastY = -9999;
+
+  function setVisible(on) { win.classList.toggle("sm-resize-handles-visible", !!on); }
+  function cancelHide() { if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; } }
+  function scheduleHide() {
+    cancelHide();
+    hideTimer = setTimeout(function () {
+      hideTimer = null;
+      if (!near && !dragging) setVisible(false);
+    }, HIDE_DELAY);
+  }
+  function isNearEdge(x, y) {
+    var r = win.getBoundingClientRect();
+    var inBand = x >= r.left - SHOW_DISTANCE && x <= r.right + SHOW_DISTANCE &&
+                 y >= r.top - SHOW_DISTANCE && y <= r.bottom + SHOW_DISTANCE;
+    if (!inBand) return false;
+    var d = Math.min(Math.abs(x - r.left), Math.abs(r.right - x),
+                     Math.abs(y - r.top), Math.abs(r.bottom - y));
+    return d <= SHOW_DISTANCE;
+  }
+  function update(x, y) {
+    near = isNearEdge(x, y);
+    if (near) { cancelHide(); setVisible(true); }
+    else scheduleHide();
+  }
+
+  document.addEventListener("pointermove", function (e) {
+    lastX = e.clientX; lastY = e.clientY;
+    if (raf) return;
+    raf = requestAnimationFrame(function () { raf = 0; update(lastX, lastY); });
+  }, { passive: true });
+
+  win.addEventListener("pointerdown", function (e) {
+    if (e.target.closest(".window-resize-handle")) {
+      dragging = true;
+      cancelHide();
+      setVisible(true);
+    }
+  }, true);
+  function endDrag() { if (dragging) { dragging = false; scheduleHide(); } }
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+
+  win.addEventListener("pointerleave", function () { near = false; scheduleHide(); });
+  window.addEventListener("resize", function () { update(lastX, lastY); });
+})();
+</script>
+
+
+<script>
+/* SM_WINDOW_CONTROLS_V1 — кнопки «В окно» и «Замок окна» рядом с фулскрином */
+(function () {
+  "use strict";
+  if (document.documentElement.classList.contains("embedded-dashboard")) return;
+  var win = document.querySelector(".window");
+  var fs = document.getElementById("fullscreenBtn");
+  if (!win || !fs || document.getElementById("smMaximizeBrowserBtn")) return;
+
+  var LOCK_KEY = "smWindowLocked.v1";
+  var locked = false;
+  try { locked = localStorage.getItem(LOCK_KEY) === "1"; } catch (e) {}
+
+  function makeBtn(id, label, title) {
+    var b = document.createElement("button");
+    b.type = "button"; b.id = id;
+    b.className = fs.className || "toolbar-button";
+    b.textContent = label; b.title = title;
+    b.setAttribute("aria-pressed", "false");
+    return b;
+  }
+  var maxBtn = makeBtn("smMaximizeBrowserBtn", "🗖 В окно", "Развернуть на всё доступное пространство окна браузера (без фулскрина)");
+  var lockBtn = makeBtn("smWindowLockBtn", "🔓 Окно", "Заблокировать изменение размера и разворота окна дашборда");
+  fs.insertAdjacentElement("afterend", maxBtn);
+  maxBtn.insertAdjacentElement("afterend", lockBtn);
+
+  function api() { return window.smWindowControls || null; }
+  function syncMax() {
+    var a = api(), m = !!(a && a.isMaximized());
+    maxBtn.setAttribute("aria-pressed", String(m));
+    maxBtn.classList.toggle("sm-btn-active", m);
+    maxBtn.textContent = m ? "🗗 Восстановить" : "🗖 В окно";
+    maxBtn.disabled = locked;
+    maxBtn.style.opacity = locked ? ".5" : "";
+  }
+  function applyLock() {
+    win.classList.toggle("sm-window-locked", locked);
+    lockBtn.setAttribute("aria-pressed", String(locked));
+    lockBtn.classList.toggle("sm-btn-active", locked);
+    lockBtn.textContent = locked ? "🔒 Окно" : "🔓 Окно";
+    lockBtn.title = locked ? "Окно заблокировано — нажмите, чтобы разблокировать" : "Заблокировать изменение размера и разворота окна дашборда";
+    syncMax();
+  }
+
+  maxBtn.addEventListener("click", function () {
+    if (locked) return;
+    var a = api(); if (a) { a.toggle(); syncMax(); }
+  });
+  lockBtn.addEventListener("click", function () {
+    locked = !locked;
+    try { localStorage.setItem(LOCK_KEY, locked ? "1" : "0"); } catch (e) {}
+    applyLock();
+  });
+
+  // блокируем двойной клик по заголовку (разворот) когда окно заблокировано
+  win.addEventListener("dblclick", function (ev) {
+    if (locked && ev.target.closest(".titlebar")) { ev.stopPropagation(); ev.preventDefault(); }
+  }, true);
+
+  win.addEventListener("dblclick", function () { setTimeout(syncMax, 0); });
+  window.addEventListener("resize", function () { setTimeout(syncMax, 0); });
+  var tries = 0;
+  (function ready() { syncMax(); if (!api() && tries++ < 60) setTimeout(ready, 100); })();
+
+  applyLock();
+})();
+</script>
 
 </body>
 </html>

@@ -705,7 +705,67 @@
             .progress-bar { height: 4px; }
             .header h1 { font-size: 1.25rem; }
         }
-    </style>
+
+/* SM_MOBILE_FPS_COLLAPSE_V1 — сворачивание панели FPS */
+#mobileFpsPanel h2.sm-fps-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#mobileFpsPanel .sm-fps-mini { margin-left: auto; font-size: .85rem; font-weight: 700; color: #8ab4f8; white-space: nowrap; }
+#mobileFpsPanel .sm-fps-collapse-btn {
+  min-width: 36px; min-height: 36px; padding: 4px 8px;
+  border: 1px solid rgba(255,255,255,.2); border-radius: 8px;
+  background: rgba(255,255,255,.08); color: inherit; font-size: 1rem;
+  cursor: pointer; line-height: 1;
+}
+#mobileFpsPanel .sm-fps-collapse-btn:hover { background: rgba(255,255,255,.16); }
+#mobileFpsPanel.sm-fps-collapsed .fps-metrics,
+#mobileFpsPanel.sm-fps-collapsed .fps-controls,
+#mobileFpsPanel.sm-fps-collapsed .fps-target,
+#mobileFpsPanel.sm-fps-collapsed .fps-status,
+#mobileFpsPanel.sm-fps-collapsed #mobileFpsStatus,
+#mobileFpsPanel.sm-fps-collapsed #mobileFpsTarget { display: none !important; }
+#mobileFpsPanel.sm-fps-collapsed h2.sm-fps-head { margin-bottom: 0; }
+/* SM_MOBILE_CARD_HEIGHT_V3 — grid-masonry: по рядам слева направо, без провалов */
+#cardsContainer.cards-grid.horizontal,
+#cardsContainer.cards-grid.responsive {
+  display: grid !important;
+  grid-template-columns: 1fr;
+  grid-auto-rows: 8px;
+  grid-auto-flow: row dense;
+  column-gap: 12px;
+  row-gap: 0;
+  align-items: start;
+}
+@media (min-width: 640px) {
+  #cardsContainer.cards-grid.horizontal,
+  #cardsContainer.cards-grid.responsive { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1000px) {
+  #cardsContainer.cards-grid.horizontal,
+  #cardsContainer.cards-grid.responsive { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+#cardsContainer.cards-grid.horizontal > .card,
+#cardsContainer.cards-grid.responsive > .card {
+  align-self: start;
+  margin: 0;
+  grid-row-end: span 40;
+}
+body.mobile-compact #cardsContainer {
+  display: grid !important;
+  grid-template-columns: 1fr;
+  grid-auto-rows: 8px;
+  grid-auto-flow: row dense;
+  column-gap: 12px;
+  row-gap: 0;
+  align-items: start;
+}
+@media (min-width: 640px) { body.mobile-compact #cardsContainer { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1000px) { body.mobile-compact #cardsContainer { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+body.mobile-compact #cardsContainer > .card {
+  align-self: start;
+  margin: 0;
+  grid-row-end: span 40;
+}
+
+</style>
     <style id="custom-style"></style>
 </head>
 <body>
@@ -2667,5 +2727,117 @@
             setInterval(refreshFpsStatus, 1000);
         });
     </script>
+
+<script>
+/* SM_MOBILE_FPS_COLLAPSE_V1 — кнопка сворачивания панели FPS */
+(function () {
+  "use strict";
+  var panel = document.getElementById("mobileFpsPanel");
+  if (!panel || document.getElementById("smMobileFpsCollapseBtn")) return;
+  var head = panel.querySelector("h2");
+  if (!head) return;
+
+  var KEY = "smMobileFpsCollapsed.v1";
+  var collapsed = false;
+  try { collapsed = localStorage.getItem(KEY) === "1"; } catch (e) {}
+
+  head.classList.add("sm-fps-head");
+  var mini = document.createElement("span");
+  mini.className = "sm-fps-mini";
+  mini.id = "smMobileFpsMini";
+  var btn = document.createElement("button");
+  btn.type = "button";
+  btn.id = "smMobileFpsCollapseBtn";
+  btn.className = "sm-fps-collapse-btn";
+  btn.setAttribute("aria-controls", "mobileFpsPanel");
+  head.appendChild(mini);
+  head.appendChild(btn);
+
+  function currentFps() {
+    var el = document.getElementById("mobileFpsCurrent");
+    return el ? el.textContent.trim() : "";
+  }
+  function sync() {
+    panel.classList.toggle("sm-fps-collapsed", collapsed);
+    btn.textContent = collapsed ? "▸" : "▾";
+    btn.title = collapsed ? "Развернуть панель FPS" : "Свернуть панель FPS";
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-expanded", String(!collapsed));
+    mini.textContent = collapsed ? currentFps() : "";
+  }
+  btn.addEventListener("click", function () {
+    collapsed = !collapsed;
+    try { localStorage.setItem(KEY, collapsed ? "1" : "0"); } catch (e) {}
+    sync();
+  });
+
+  var cur = document.getElementById("mobileFpsCurrent");
+  if (cur && window.MutationObserver) {
+    new MutationObserver(function () { if (collapsed) mini.textContent = currentFps(); })
+      .observe(cur, { childList: true, characterData: true, subtree: true });
+  }
+  sync();
+})();
+</script>
+
+
+<script>
+/* SM_MOBILE_CARD_HEIGHT_V3 — вычисление высоты строк grid-masonry */
+(function () {
+  "use strict";
+  var UNIT = 8, GAP = 12;
+  var container = document.getElementById("cardsContainer");
+  if (!container) return;
+
+  function isGrid() {
+    return container.classList.contains("horizontal") ||
+           container.classList.contains("responsive") ||
+           document.body.classList.contains("mobile-compact");
+  }
+  function cards() {
+    return Array.prototype.filter.call(container.children, function (c) {
+      return c.classList && c.classList.contains("card");
+    });
+  }
+  function layout() {
+    var list = cards();
+    if (!isGrid()) {
+      list.forEach(function (c) { c.style.gridRowEnd = ""; });
+      return;
+    }
+    list.forEach(function (c) {
+      var h = c.getBoundingClientRect().height;
+      var span = Math.max(1, Math.ceil((h + GAP) / UNIT));
+      c.style.gridRowEnd = "span " + span;
+    });
+  }
+  var raf = 0;
+  function schedule() {
+    if (raf) return;
+    raf = requestAnimationFrame(function () { raf = 0; layout(); });
+  }
+
+  var ro = ("ResizeObserver" in window) ? new ResizeObserver(schedule) : null;
+  function observeCards() {
+    if (!ro) return;
+    ro.disconnect();
+    cards().forEach(function (c) { ro.observe(c); });
+  }
+  if ("MutationObserver" in window) {
+    new MutationObserver(function () { observeCards(); schedule(); })
+      .observe(container, { childList: true });
+    var attr = new MutationObserver(schedule);
+    attr.observe(container, { attributes: true, attributeFilter: ["class"] });
+    attr.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  }
+  container.addEventListener("click", schedule);
+  window.addEventListener("resize", schedule);
+  window.addEventListener("load", schedule);
+
+  observeCards();
+  schedule();
+})();
+</script>
+
 </body>
 </html>
