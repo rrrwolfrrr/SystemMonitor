@@ -12,9 +12,6 @@ The program collects data on the Windows PC where it is installed. You can
 view that data locally or open the dashboards in a browser on another computer,
 phone, or tablet.
 
-You can also view this computer's sensor data from other computers or mobile
-devices using a web browser, regardless of the device's operating system.
-
 <p align="center">
   <a href="https://dalink.to/monsterhairy" target="_blank" rel="noopener noreferrer">
     <img src="assets/coffee-donation.gif" width="140" alt="Animated steaming coffee cup - support SystemMonitor">
@@ -39,8 +36,6 @@ devices using a web browser, regardless of the device's operating system.
 - Show detailed read-only drive SMART information in a separately configurable
   card, including health, firmware, serial number, interface, power-on time,
   power cycles, and NVMe host read/write totals when the drive reports them.
-- Display temperature history and configure CPU/GPU warning thresholds and
-  per-drive storage temperature warning thresholds.
 - Show battery information on supported laptops and GPU memory information
   when Windows and the graphics driver provide it.
 - Track one process at a time with PresentMon and Windows ETW. It can show
