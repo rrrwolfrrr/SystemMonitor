@@ -33,9 +33,10 @@ phone, or tablet.
   cards can combine sensors from different adapters.
 - Display temperature history and configure per-computer CPU/GPU and per-drive
   storage temperature warning thresholds.
-- Show detailed read-only drive SMART information in a separately configurable
-  card, including health, firmware, serial number, interface, power-on time,
-  power cycles, and NVMe host read/write totals when the drive reports them.
+- Show detailed read-only drive SMART information in a separate card for each
+  drive, including health, firmware, serial number, interface, power-on time,
+  power cycles, and NVMe host read/write totals when the drive reports them. A
+  summary card reports how many drives were detected and the poll status.
 - Show battery information on supported laptops and GPU memory information
   when Windows and the graphics driver provide it.
 - Track one process at a time with PresentMon and Windows ETW. It can show
@@ -47,16 +48,18 @@ phone, or tablet.
 Sensor availability and accuracy depend on the hardware, Windows, and
 installed drivers. Some CPU/MSR/EC readings require the PawnIO driver.
 
-The SMART card is enabled by default and uses `smartctl` from smartmontools.
+SMART collection is enabled by default and uses `smartctl` from smartmontools.
 Install smartmontools in its default location or make `smartctl` available on
 `PATH`; restart SystemMonitor after installation. On Windows, the PCIe link
-mode is read from device properties when available. The card displays every drive detail
-reported by the device, including capacity, health, temperature, firmware,
-serial number, interface, power-on time, power cycles, and NVMe host
-read/write totals when available; the same set of rows remains visible with
-`—` when a device does not report a field. Polling is read-only. To disable SMART
+mode is read from device properties when available. Every detected drive gets
+its own dashboard card displaying all detail the device reports, including
+capacity, health, temperature, firmware, serial number, interface, power-on
+time, power cycles, and NVMe host read/write totals when available; the same
+set of rows remains visible with `—` when a device does not report a field. A
+summary card reports the number of detected drives and the poll status.
+Polling is read-only. To disable SMART
 collection explicitly, set `SYSTEMMONITOR_ENABLE_SMART=False` in `env.env`.
-The card can include the drive serial number, which is also present in the
+The drive cards can include the drive serial number, which is also present in the
 `/stats` response visible to devices connected to the dashboard.
 
 ### Where it runs and where you can view the data
@@ -132,7 +135,9 @@ SystemMonitor may not replace every specialized tool.
   PresentMon executable. The official PawnIO.Setup v2.1.0 installer is not
   stored in the current Git tree. Download it from the
   [official release](https://github.com/namazso/PawnIO.Setup/releases/tag/2.1.0)
-  and save it in the project root as `PawnIO_setup.exe` before building.
+  and save it in the project root as `PawnIO_setup.exe` before building. Also
+  place the smartmontools 7.5 Windows installer in the project root as
+  `smartmontools-7.5.win32-setup.exe`.
 - `build.bat` also expects the .NET Framework C# compiler at
   `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe` to create
   `LhmVisitorAdapter.dll`.
@@ -229,8 +234,11 @@ iscc installer.iss
 ```
 
 The installer is written to `installer_output`. Its filename and version are
-defined in `installer.iss`. Installation options can request UAC elevation
-for PawnIO, firewall rules, and other administrative operations.
+defined in `installer.iss`. It requests administrator approval before
+installation. PawnIO and smartmontools 7.5 are then installed in silent mode
+with the elevated token; PawnIO installation is skipped if its driver is
+already registered. If the standard output filename is locked, the build
+script retries with a unique filename instead of overwriting the existing EXE.
 
 Before redistributing a build, review
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and follow the licenses and
@@ -276,10 +284,10 @@ SystemMonitor — программа для Windows, которая помога
   адаптеров.
 - Позволяет просматривать историю температур и задавать отдельные пороги
   предупреждений для CPU, GPU и каждого накопителя.
-- Показывает подробные сведения SMART о накопителях в отдельной настраиваемой
-  карточке: ёмкость, состояние, температуру, прошивку, серийный номер,
+- Показывает подробные сведения SMART о накопителях в отдельной карточке для
+  каждого диска: ёмкость, состояние, температуру, прошивку, серийный номер,
   интерфейс, часы работы, включения и счётчики чтения/записи NVMe, если они
-  доступны.
+  доступны. Сводная карточка показывает число накопителей и состояние опроса.
 - Может показывать сведения о батарее на поддерживаемых ноутбуках и
   использовании видеопамяти, если эти данные доступны от Windows и драйвера.
 - Отслеживает FPS одного процесса за раз с помощью PresentMon и Windows ETW.
@@ -292,9 +300,11 @@ SystemMonitor — программа для Windows, которая помога
 драйверов. Для некоторых датчиков CPU/MSR/EC требуется драйвер PawnIO.
 
 Сбор SMART включён по умолчанию и требует установленный smartmontools
-(`smartctl` в стандартной папке установки или в `PATH`). Карточка показывает все сведения, которые сообщает
-каждый накопитель, и сохраняет последние успешные показания при временной
-ошибке опроса. Установите `SYSTEMMONITOR_ENABLE_SMART=False` в `env.env`,
+(`smartctl` в стандартной папке установки или в `PATH`). Для каждого
+обнаруженного накопителя создаётся отдельная карточка, которая показывает все
+сведения, которые сообщает этот накопитель, и сохраняет последние успешные
+показания при временной ошибке опроса. Сводная карточка показывает число
+накопителей и состояние опроса. Установите `SYSTEMMONITOR_ENABLE_SMART=False` в `env.env`,
 только если нужно отключить сбор.
 
 ### На каких компьютерах работает программа и где смотреть данные
@@ -374,7 +384,9 @@ iOS/iPadOS. Устанавливать SystemMonitor на устройство �
   LibreHardwareMonitor и исполняемый файл PresentMon. Официальный
   установщик PawnIO.Setup 2.1.0 не хранится в текущей версии Git. Скачайте
   его с [официальной страницы релиза](https://github.com/namazso/PawnIO.Setup/releases/tag/2.1.0)
-  и сохраните в корне проекта под именем `PawnIO_setup.exe`.
+  и сохраните в корне проекта под именем `PawnIO_setup.exe`. Также положите
+  установщик smartmontools 7.5 в корень проекта как
+  `smartmontools-7.5.win32-setup.exe`.
 - Для создания `LhmVisitorAdapter.dll` скрипт `build.bat` также проверяет
   наличие компилятора C# по пути
   `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe`.
@@ -473,8 +485,11 @@ iscc installer.iss
 ```
 
 Установщик появится в `installer_output`. Имя файла и версия задаются в
-`installer.iss`. Для установки PawnIO, настройки правил брандмауэра и других
-административных действий установщик может запросить подтверждение UAC.
+`installer.iss`. Перед началом установки Windows запросит подтверждение прав
+администратора. Затем PawnIO и smartmontools 7.5 устанавливаются в тихом
+режиме с уже повышенными правами; если драйвер PawnIO уже зарегистрирован,
+его повторная установка пропускается. Если EXE с обычным именем занят,
+скрипт сборки повторит компиляцию с уникальным именем.
 
 Перед распространением собранной программы ознакомьтесь с
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) и соблюдайте лицензии и

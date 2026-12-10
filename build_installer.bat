@@ -7,6 +7,11 @@ if errorlevel 1 goto :directory_error
 if not exist "installer.iss" goto :script_missing
 if not exist "dist\SystemMonitor\SystemMonitor.exe" goto :distribution_missing
 
+set "APP_VERSION="
+for /f "tokens=3" %%V in ('findstr /b /c:"#define MyAppVersion " installer.iss') do set "APP_VERSION=%%~V"
+if not defined APP_VERSION goto :version_missing
+set "OUTPUT_BASE=SystemMonitor %APP_VERSION%"
+
 set "ISCC="
 where ISCC.exe >nul 2>&1
 if not errorlevel 1 set "ISCC=ISCC.exe"
@@ -24,13 +29,22 @@ echo Inno Setup Compiler: %ISCC%
 echo.
 
 "%ISCC%" "installer.iss"
+if errorlevel 1 goto :retry_unique_output
+
+if not exist "installer_output\%OUTPUT_BASE%.exe" goto :output_missing
+goto :installer_built
+
+:retry_unique_output
+echo The standard output name is unavailable. Retrying with a unique filename...
+set "OUTPUT_BASE=SystemMonitor %APP_VERSION%-%RANDOM%-%RANDOM%"
+"%ISCC%" "/F%OUTPUT_BASE%" "installer.iss"
 if errorlevel 1 goto :compile_error
+if not exist "installer_output\%OUTPUT_BASE%.exe" goto :output_missing
 
-if not exist "installer_output\SystemMonitor_Setup_*.exe" goto :output_missing
-
+:installer_built
 echo.
 echo === INSTALLER BUILD COMPLETE ===
-echo Output folder: "%CD%\installer_output"
+echo Installer: "%CD%\installer_output\%OUTPUT_BASE%.exe"
 goto :finish
 
 :directory_error
@@ -49,6 +63,10 @@ goto :failure
 :compiler_missing
 echo ERROR: Inno Setup Compiler was not found.
 echo Install Inno Setup 6 or 7, or add ISCC.exe to PATH.
+goto :failure
+
+:version_missing
+echo ERROR: MyAppVersion was not found in installer.iss.
 goto :failure
 
 :compile_error

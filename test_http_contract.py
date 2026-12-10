@@ -292,6 +292,22 @@ class HttpContractTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 400)
 
+    def test_dashboard_default_layout_is_responsive_and_cards_can_be_pinned(self):
+        response = self.client.get("/dashboard")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+
+        self.assertIn('["cpu", "gpu"].forEach(appendStandard);', html)
+        self.assertIn('["ram", "disks"].forEach(appendStandard);', html)
+        self.assertIn('state.customCards.filter(function (card) { return card.autoSmart && customCardIsVisible(card); })', html)
+        self.assertIn('["network", "motherboard", "smart", "fans", "system", "battery", "fps", "other"].forEach(appendStandard);', html)
+        self.assertIn("function createCardPinButton(card)", html)
+        self.assertIn("pinned: previous.pinned === true", html)
+        self.assertIn('position.pinned === true) pinnedLayout[key]', html)
+        self.assertIn("function smFlowLayoutReflow()", html)
+        self.assertIn("x + size.width <= avail", html)
+        self.assertIn('window.addEventListener("resize", function () {', html)
+
     def test_dashboard_routes_render(self):
         for path in ("/dashboard", "/all-sensors", "/dashboard/sensors"):
             with self.subTest(path=path):

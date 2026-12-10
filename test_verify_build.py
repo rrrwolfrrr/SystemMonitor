@@ -52,6 +52,19 @@ class VerifyBuildTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("templates/dashboard.html (out of date)", missing)
 
+    def test_rejects_distribution_missing_smartmontools_installer(self):
+        with tempfile.TemporaryDirectory() as root:
+            distribution = self.create_distribution(root, b"<button>latest</button>")
+            installer = os.path.join(
+                distribution, "_internal", "smartmontools-7.5.win32-setup.exe"
+            )
+            os.remove(installer)
+
+            ok, missing = verify_distribution(distribution)
+
+        self.assertFalse(ok)
+        self.assertIn("smartmontools-7.5.win32-setup.exe", missing)
+
 
 if __name__ == "__main__":
     unittest.main()

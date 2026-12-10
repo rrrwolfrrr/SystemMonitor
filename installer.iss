@@ -1,12 +1,12 @@
 ; ============================================================
 ; SystemMonitor — Инсталлятор с полной деинсталляцией
-; Версия: 2.0.5
+; Версия: 2.0.7
 ; Язык интерфейса: Русский
 ; Платформа: Windows 10/11 (64-bit)
 ; ============================================================
 
 #define MyAppName "SystemMonitor"
-#define MyAppVersion "2.0.5"
+#define MyAppVersion "2.0.7"
 #define MyAppPublisher "SystemMonitor Team"
 #define MyAppExeName "SystemMonitor.exe"
 #define MyAppURL "http://localhost:5000"
@@ -38,9 +38,9 @@ Compression=lzma2/ultra
 SolidCompression=yes
 WizardStyle=modern
 
-; Установка и пользовательские настройки выполняются от имени текущего
-; пользователя. Само приложение и PawnIO запрашивают повышение прав отдельно.
-PrivilegesRequired=lowest
+; Запрашиваем UAC до начала установки, чтобы системные компоненты запускались
+; с уже повышенными правами.
+PrivilegesRequired=admin
 
 ; Сборка содержит 64-битные Python/PyInstaller и .NET-компоненты.
 ArchitecturesAllowed=x64compatible
@@ -239,6 +239,75 @@ begin
 end;
 
 // ============================================================
+// Установка сторонних компонентов в тихом режиме с UAC
+// ============================================================
+function IsPawnIOInstalled(): Boolean;
+var
+  ResultCode: Integer;
+  Started: Boolean;
+begin
+  ResultCode := -1;
+  Started := Exec(
+    ExpandConstant('{sys}\sc.exe'),
+    'query PawnIO',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode);
+  Result := Started and (ResultCode = 0);
+end;
+
+procedure InstallBundledDependency(
+  const FileName, Parameters, DisplayName, ManualInstructions: String);
+var
+  ErrorCode: Integer;
+  Started: Boolean;
+  InstallerPath: String;
+begin
+  InstallerPath := ExpandConstant('{app}\_internal\' + FileName);
+  if not FileExists(InstallerPath) then
+  begin
+    Log(DisplayName + ' installer not found: ' + InstallerPath);
+    MsgBox(
+      'Не найден установщик ' + DisplayName + ': ' + InstallerPath,
+      mbError,
+      MB_OK);
+    Exit;
+  end;
+
+  ErrorCode := -1;
+  Started := Exec(
+    InstallerPath,
+    Parameters,
+    ExpandConstant('{app}\_internal'),
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ErrorCode);
+  if not Started then
+  begin
+    Log('ERROR: Could not start ' + DisplayName + ' installer. Code=' +
+      IntToStr(ErrorCode));
+    MsgBox(
+      'Не удалось установить ' + DisplayName + '. Код ошибки: ' +
+      IntToStr(ErrorCode) + '.' + #13#10 + ManualInstructions,
+      mbError,
+      MB_OK);
+  end
+  else if ErrorCode <> 0 then
+  begin
+    Log('ERROR: ' + DisplayName + ' installer returned ' +
+      IntToStr(ErrorCode));
+    MsgBox(
+      'Не удалось установить ' + DisplayName + '. Код ошибки: ' +
+      IntToStr(ErrorCode) + '.' + #13#10 + ManualInstructions,
+      mbError,
+      MB_OK);
+  end
+  else
+    Log(DisplayName + ' installation completed successfully.');
+end;
+
+// ============================================================
 // Перед установкой: закрыть запущенный процесс.
 // ============================================================
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -250,44 +319,19 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-      { Установщик уже запущен с правами администратора. Запускаем PawnIO
-        напрямую, чтобы он унаследовал повышенный токен и не получил
-        ошибку CreateProcess 740 из-за повторного runas. }
-      if FileExists(ExpandConstant('{app}\_internal\PawnIO_setup.exe')) then
-      begin
-        Started := Exec(
-          ExpandConstant('{app}\_internal\PawnIO_setup.exe'),
-          '',
-          ExpandConstant('{app}\_internal'),
-          SW_SHOWNORMAL,
-          ewWaitUntilTerminated,
-          ErrorCode);
-        if not Started then
-        begin
-          { На некоторых системах Inno Setup завершает установочную фазу
-            уже с обычным токеном. В этом случае явно запрашиваем UAC. }
-          Started := ShellExec(
-            'runas',
-            ExpandConstant('{app}\_internal\PawnIO_setup.exe'),
-            '',
-            ExpandConstant('{app}\_internal'),
-            SW_SHOWNORMAL,
-            ewWaitUntilTerminated,
-            ErrorCode);
-        end;
-        if (not Started) or (ErrorCode <> 0) then
-          MsgBox(
-            'Не удалось запустить установку PawnIO. Код ошибки: ' +
-            IntToStr(ErrorCode) + '. Запустите PawnIO_setup.exe вручную ' +
-            'от имени администратора из папки _internal.',
-            mbError,
-            MB_OK);
-      end
+      if IsPawnIOInstalled() then
+        Log('PawnIO driver is already installed; skipping its installer.')
       else
-        MsgBox(
-          'Файл PawnIO_setup.exe не найден в установленной программе.',
-          mbError,
-          MB_OK);
+        InstallBundledDependency(
+          'PawnIO_setup.exe',
+          '-install -silent',
+          'драйвер PawnIO',
+          'Запустите PawnIO_setup.exe от имени администратора из папки _internal.');
+      InstallBundledDependency(
+        'smartmontools-7.5.win32-setup.exe',
+        '/S',
+        'smartmontools 7.5',
+        'Запустите установщик smartmontools из папки _internal от имени администратора.');
 
       { Run-key startup cannot reliably launch this requireAdministrator app
         without an interactive UAC prompt. Register a highest-privilege logon

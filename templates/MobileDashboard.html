@@ -1077,7 +1077,7 @@ body.mobile-compact #cardsContainer > .card {
                     merged.showFpsCard = parsed.showFpsCard === true;
                     merged.showCards = { ...defaultSettings.showCards, ...(parsed.showCards || {}) };
                     merged.cardOrder = Array.isArray(parsed.cardOrder)
-                        ? [...new Set(parsed.cardOrder.filter(key => typeof key === 'string' && (cardKeys.includes(key) || isGpuDeviceCardKey(key))))]
+                        ? [...new Set(parsed.cardOrder.filter(key => typeof key === 'string' && (cardKeys.includes(key) || isGpuDeviceCardKey(key) || isSmartDeviceCardKey(key))))]
                         : defaultSettings.cardOrder.slice();
                     cardKeys.forEach(key => { if (!merged.cardOrder.includes(key)) merged.cardOrder.push(key); });
                     merged.refreshInterval = Math.max(1000, Number(parsed.refreshInterval) || defaultSettings.refreshInterval);
@@ -1231,6 +1231,83 @@ body.mobile-compact #cardsContainer > .card {
             return typeof key === 'string' && key.startsWith('gpu-device:');
         }
 
+        function isSmartDeviceCardKey(key) {
+            return typeof key === 'string' && key.startsWith('smart-device:');
+        }
+
+        function getSmartDevices(data) {
+            const smart = data && data.smart;
+            if (Array.isArray(smart)) return smart.filter(disk => disk && typeof disk === 'object');
+            if (smart && typeof smart === 'object' && Array.isArray(smart.devices)) return smart.devices.filter(disk => disk && typeof disk === 'object');
+            return [];
+        }
+
+        function getSmartDeviceIdentity(disk, index) {
+            const device = disk && disk.device ? String(disk.device).trim() : '';
+            const serial = disk && disk.serial_number ? String(disk.serial_number).trim() : '';
+            if (device) return device;
+            if (serial) return serial;
+            return String((disk && disk.model) || 'накопитель') + '#' + index;
+        }
+
+        function getSmartDeviceCardKey(disk, index) {
+            return 'smart-device:' + encodeURIComponent(getSmartDeviceIdentity(disk, index));
+        }
+
+        function findSmartDeviceByCardKey(devices, cardKey) {
+            if (!Array.isArray(devices)) return null;
+            for (let index = 0; index < devices.length; index++) {
+                if (getSmartDeviceCardKey(devices[index], index) === cardKey) return devices[index];
+            }
+            return null;
+        }
+
+        function getSmartDeviceLines(disk) {
+            const healthLabels = { passed: 'Хорошо', failed: 'Есть предупреждение', unknown: 'Неизвестно' };
+            const health = ['passed', 'failed'].includes(disk.health) ? disk.health : 'unknown';
+            const healthPercent = Number.isFinite(disk.health_percent) ? Math.max(0, Math.min(100, disk.health_percent)) : null;
+            const rows = [
+                ['Состояние SMART', healthLabels[health] + (healthPercent === null ? '' : ' · ' + formatValue(healthPercent, 0, '%')), health === 'failed' ? 'danger' : health === 'passed' ? 'ok' : ''],
+                ['Техсостояние', healthPercent === null ? null : formatValue(healthPercent, 0, '%'), healthPercent === null ? '' : healthPercent <= 10 ? 'danger' : healthPercent <= 30 ? 'warning' : 'ok'],
+                ['Температура', Number.isFinite(disk.temperature) ? formatValue(disk.temperature, 0, '°C') : null, Number.isFinite(disk.temperature) ? (disk.temperature >= 85 ? 'danger' : disk.temperature >= 70 ? 'warning' : '') : ''],
+                ['Прошивка', disk.firmware_version],
+                ['Серийный номер', disk.serial_number],
+                ['Интерфейс', disk.interface],
+                ['Режим передачи', disk.transfer_mode],
+                ['Буква тома', disk.volume],
+                ['Стандарт', disk.standard],
+                ['Возможности', Array.isArray(disk.capabilities) && disk.capabilities.length ? disk.capabilities.join(', ') : null],
+                ['Скорость вращения', disk.rotation_label],
+                ['Износ', Number.isFinite(disk.percentage_used) ? formatPercent(disk.percentage_used) : null, disk.percentage_used >= 90 ? 'danger' : disk.percentage_used >= 70 ? 'warning' : ''],
+                ['Резерв ресурса', Number.isFinite(disk.available_spare_percent) ? formatPercent(disk.available_spare_percent) : null],
+                ['Часы работы', Number.isFinite(disk.power_on_hours) ? formatValue(disk.power_on_hours, 0, ' ч') : null],
+                ['Включения', Number.isFinite(disk.power_cycles) ? formatValue(disk.power_cycles, 0) : null],
+                ['Всего хост-чтений', Number.isFinite(disk.data_units_read) ? formatValue(disk.data_units_read * 512000 / 1e9, 0, ' GB') : null],
+                ['Всего хост-записей', Number.isFinite(disk.data_units_written) ? formatValue(disk.data_units_written * 512000 / 1e9, 0, ' GB') : null],
+                ['Переназначенные секторы', Number.isFinite(disk.reallocated_sectors) ? formatValue(disk.reallocated_sectors, 0) : null, disk.reallocated_sectors > 0 ? 'warning' : ''],
+                ['Ожидающие секторы', Number.isFinite(disk.pending_sectors) ? formatValue(disk.pending_sectors, 0) : null, disk.pending_sectors > 0 ? 'danger' : ''],
+                ['Неисправимые ошибки', Number.isFinite(disk.uncorrectable_errors) ? formatValue(disk.uncorrectable_errors, 0) : null, disk.uncorrectable_errors > 0 ? 'danger' : ''],
+                ['Ошибки носителя', Number.isFinite(disk.media_errors) ? formatValue(disk.media_errors, 0) : null, disk.media_errors > 0 ? 'danger' : '']
+            ];
+            return rows.map(([label, value, cls]) => ({
+                label,
+                value: value === null || value === undefined || value === '' ? '—' : value,
+                cls: cls || ''
+            }));
+        }
+
+        function syncSmartCardOrder(data) {
+            const devices = getSmartDevices(data);
+            const deviceKeys = devices.map((disk, index) => getSmartDeviceCardKey(disk, index));
+            const existing = settings.cardOrder.filter(isSmartDeviceCardKey);
+            const orderedKeys = [...existing.filter(key => deviceKeys.includes(key)), ...deviceKeys.filter(key => !existing.includes(key))];
+            const baseOrder = settings.cardOrder.filter(key => !isSmartDeviceCardKey(key));
+            const smartIndex = baseOrder.indexOf('smart');
+            const insertAt = smartIndex >= 0 ? smartIndex + 1 : baseOrder.length;
+            baseOrder.splice(insertAt, 0, ...orderedKeys);
+            settings.cardOrder = [...new Set(baseOrder)];
+        }
+
         function getGpuDeviceCardKey(device) {
             return 'gpu-device:' + encodeURIComponent(device.identifier);
         }
@@ -1284,6 +1361,15 @@ body.mobile-compact #cardsContainer > .card {
 
         function getCardData(cardKey, data) {
             let result = { title: '', icon: '', lines: [], hasProgress: false, progressValue: null };
+            if (isSmartDeviceCardKey(cardKey)) {
+                const disk = findSmartDeviceByCardKey(getSmartDevices(data), cardKey);
+                if (!disk) return null;
+                result.title = 'SMART — ' + (disk.model || disk.device || 'Накопитель');
+                result.icon = '🩺';
+                result.smartDevice = disk;
+                result.lines = getSmartDeviceLines(disk);
+                return result;
+            }
             if (isGpuDeviceCardKey(cardKey)) {
                 let identifier;
                 try {
@@ -1417,37 +1503,14 @@ body.mobile-compact #cardsContainer > .card {
                         result.lines = [{ label: 'SMART', value: message }];
                         break;
                     }
-                    result.lines = [];
-                    result.smartDevices = devices.filter(disk => disk && typeof disk === 'object');
-                    devices.forEach(disk => {
-                        if (!disk || typeof disk !== 'object') return;
-                        const label = (disk.model || disk.device || 'Накопитель') + (disk.device ? ' · ' + disk.device : '');
-                        result.lines.push({
-                            label,
-                            value: disk.health === 'passed' ? 'Исправен' : disk.health === 'failed' ? 'Есть предупреждение' : 'Неизвестно',
-                            cls: disk.health === 'failed' ? 'danger' : disk.health === 'passed' ? 'ok' : ''
-                        });
-                        if (Number.isFinite(disk.health_percent)) result.lines.push({ label: '  Техсостояние', value: formatPercent(disk.health_percent), cls: disk.health_percent <= 10 ? 'danger' : disk.health_percent <= 30 ? 'warning' : 'ok' });
-                        if (disk.firmware_version) result.lines.push({ label: '  Прошивка', value: disk.firmware_version });
-                        if (disk.serial_number) result.lines.push({ label: '  Серийный номер', value: disk.serial_number });
-                        if (disk.interface) result.lines.push({ label: '  Интерфейс', value: disk.interface });
-                        if (disk.transfer_mode) result.lines.push({ label: '  Режим передачи', value: disk.transfer_mode });
-                        if (disk.volume) result.lines.push({ label: '  Буква тома', value: disk.volume });
-                        if (disk.standard) result.lines.push({ label: '  Стандарт', value: disk.standard });
-                        if (Array.isArray(disk.capabilities) && disk.capabilities.length) result.lines.push({ label: '  Возможности', value: disk.capabilities.join(', ') });
-                        if (disk.rotation_label) result.lines.push({ label: '  Скорость вращения', value: disk.rotation_label });
-                        if (Number.isFinite(disk.temperature)) result.lines.push({ label: '  Температура', value: formatValue(disk.temperature, 0, '°C'), cls: disk.temperature >= 85 ? 'danger' : disk.temperature >= 70 ? 'warning' : '' });
-                        if (Number.isFinite(disk.percentage_used)) result.lines.push({ label: '  Износ', value: formatPercent(disk.percentage_used), cls: disk.percentage_used >= 90 ? 'danger' : disk.percentage_used >= 70 ? 'warning' : '' });
-                        if (Number.isFinite(disk.available_spare_percent)) result.lines.push({ label: '  Резерв ресурса', value: formatPercent(disk.available_spare_percent) });
-                        if (Number.isFinite(disk.power_on_hours)) result.lines.push({ label: '  Часы работы', value: formatValue(disk.power_on_hours, 0, ' ч') });
-                        if (Number.isFinite(disk.power_cycles)) result.lines.push({ label: '  Включения', value: formatValue(disk.power_cycles, 0) });
-                        if (Number.isFinite(disk.data_units_read)) result.lines.push({ label: '  Всего хост-чтений', value: formatValue(disk.data_units_read * 512000 / 1e9, 0, ' GB') });
-                        if (Number.isFinite(disk.data_units_written)) result.lines.push({ label: '  Всего хост-записей', value: formatValue(disk.data_units_written * 512000 / 1e9, 0, ' GB') });
-                        if (Number.isFinite(disk.reallocated_sectors)) result.lines.push({ label: '  Переназначенные секторы', value: formatValue(disk.reallocated_sectors, 0), cls: disk.reallocated_sectors > 0 ? 'warning' : '' });
-                        if (Number.isFinite(disk.pending_sectors)) result.lines.push({ label: '  Ожидающие секторы', value: formatValue(disk.pending_sectors, 0), cls: disk.pending_sectors > 0 ? 'danger' : '' });
-                        if (Number.isFinite(disk.uncorrectable_errors)) result.lines.push({ label: '  Неисправимые ошибки', value: formatValue(disk.uncorrectable_errors, 0), cls: disk.uncorrectable_errors > 0 ? 'danger' : '' });
-                        if (Number.isFinite(disk.media_errors)) result.lines.push({ label: '  Ошибки носителя', value: formatValue(disk.media_errors, 0), cls: disk.media_errors > 0 ? 'danger' : '' });
-                    });
+                    const pollLabels = { ready: 'Готов', scanning: 'Идёт сканирование', partial: 'Обновлено частично', error: 'Ошибка обновления' };
+                    result.lines = [
+                        { label: 'Накопителей', value: String(devices.length) },
+                        { label: 'Состояние опроса', value: pollLabels[smart.status] || 'Готов', cls: smart.status === 'ready' ? 'ok' : 'warning' }
+                    ];
+                    if (smart.status === 'scanning') result.lines.push({ label: 'Обновление', value: 'Идёт сканирование; показаны последние сохранённые данные.', cls: 'warning' });
+                    else if (smart.status === 'partial') result.lines.push({ label: 'Обновление', value: 'Не все накопители удалось обновить; для них сохранены последние успешные данные.', cls: 'warning' });
+                    else if (smart.status === 'error') result.lines.push({ label: 'Обновление', value: 'Не удалось обновить данные; показаны последние сохранённые данные.', cls: 'warning' });
                     break;
                 }
                 case 'fans': {
@@ -1914,10 +1977,10 @@ body.mobile-compact #cardsContainer > .card {
             const cardData = getDisplayCardData(cardKey, data);
             if (!cardData) return '';
             const showBuiltIn = settings.hiddenBuiltIn[cardKey] !== true;
-            const smartDrivesHTML = cardKey === 'smart' && showBuiltIn && Array.isArray(cardData.smartDevices)
-                ? cardData.smartDevices.map(buildSmartDriveHTML).join('')
+            const smartDeviceHTML = isSmartDeviceCardKey(cardKey) && showBuiltIn && cardData.smartDevice
+                ? buildSmartDriveHTML(cardData.smartDevice)
                 : '';
-            const linesHTML = (showBuiltIn && !smartDrivesHTML ? cardData.lines : []).map(line => {
+            const linesHTML = (showBuiltIn && !smartDeviceHTML ? cardData.lines : []).map(line => {
                 const valueClass = line.cls ? `value ${escapeHtml(line.cls)}` : 'value';
                 return `<div class="card-row"><span class="label">${escapeHtml(line.label)}</span><span class="${valueClass}">${escapeHtml(line.value)}</span></div>`;
             }).join('');
@@ -1933,7 +1996,7 @@ body.mobile-compact #cardsContainer > .card {
                 progressHTML = `<div class="progress-bar"><div class="${cls}" style="width:${pct}%;"></div></div>`;
             }
             const extraRows = buildAdditionalSensorRows(cardKey);
-            return buildCardShell(cardKey, cardData, smartDrivesHTML + linesHTML + extraRows + progressHTML);
+            return buildCardShell(cardKey, cardData, smartDeviceHTML + linesHTML + extraRows + progressHTML);
         }
 
         function buildSmartDriveHTML(disk) {
@@ -2055,10 +2118,12 @@ body.mobile-compact #cardsContainer > .card {
             container.className = 'cards-grid ' + settings.layout;
             const gpuDevices = Array.isArray(data.gpu_devices) ? data.gpu_devices : [];
             syncGpuCardOrder(data);
+            syncSmartCardOrder(data);
 
             let visibleCards = settings.cardOrder.filter(key => {
                 if (key === 'gpu' && gpuDevices.length) return false;
                 if (isGpuDeviceCardKey(key) && settings.showCards.gpu === false) return false;
+                if (isSmartDeviceCardKey(key) && settings.showCards.smart === false) return false;
                 if (settings.showCards[key] === false) return false;
                 return getDisplayCardData(key, data) !== null;
             });
@@ -2482,7 +2547,7 @@ body.mobile-compact #cardsContainer > .card {
             merged.showFpsCard = source.showFpsCard === true;
             merged.showCards = { ...defaults.showCards, ...(source.showCards || {}) };
             merged.cardOrder = Array.isArray(source.cardOrder)
-                ? [...new Set(source.cardOrder.filter(key => typeof key === 'string' && (cardKeys.includes(key) || isGpuDeviceCardKey(key))))]
+                ? [...new Set(source.cardOrder.filter(key => typeof key === 'string' && (cardKeys.includes(key) || isGpuDeviceCardKey(key) || isSmartDeviceCardKey(key))))]
                 : defaults.cardOrder;
             cardKeys.forEach(key => { if (!merged.cardOrder.includes(key)) merged.cardOrder.push(key); });
             merged.refreshInterval = Math.max(1000, Number(source.refreshInterval) || defaults.refreshInterval);
