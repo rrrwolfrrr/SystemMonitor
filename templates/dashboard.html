@@ -53,7 +53,7 @@ height: 100%;
 overflow: hidden;
 }
 html.embedded-dashboard body { padding: 0; }
-.desktop { max-width: 1750px; margin: 0 auto; }
+.desktop { width: 100%; max-width: none; margin: 0 auto; }
 html.embedded-dashboard .desktop {
 width: 100%;
 height: 100%;
@@ -417,6 +417,9 @@ box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
 .card.locked .card-header { cursor: default; }
 .card.locked .resize-handle,
 .card.locked .card-delete { display: none; }
+.card.pinned .card-header { cursor: default; }
+.card.pinned .resize-handle,
+.card.pinned .card-delete { display: none; }
 .card-header {
 display: flex;
 align-items: center;
@@ -433,7 +436,8 @@ flex: 1;
 overflow-wrap: anywhere;
 }
 .card-settings,
-.card-delete {
+.card-delete,
+.card-pin {
 background: transparent;
 border: 1px solid transparent;
 color: inherit;
@@ -443,6 +447,9 @@ cursor: pointer;
 }
 .card-settings:hover { color: var(--accent); }
 .card-delete:hover { color: var(--danger); }
+.card-pin { opacity: .65; }
+.card-pin:hover,
+.card-pin[aria-pressed="true"] { opacity: 1; color: #ffb000; }
 .card-body {
 padding: 8px 10px;
 overflow: auto;
@@ -2085,7 +2092,7 @@ if (parsed.cards && typeof parsed.cards === "object") {
 CARD_TYPES.forEach(function (type) { if (typeof parsed.cards[type] === "boolean") result.cards[type] = parsed.cards[type]; });
 }
 if (Array.isArray(parsed.customCards)) {
-result.customCards = parsed.customCards.filter(function (c) { return c && typeof c.id === "string" && typeof c.name === "string" && Array.isArray(c.sensors); }).map(function (c) { return { id: c.id, name: String(c.name).slice(0, 80), sensors: c.sensors.filter(function (k) { return typeof k === "string"; }), autoGpu: c.autoGpu === true, gpuDeviceId: typeof c.gpuDeviceId === "string" ? c.gpuDeviceId : null }; });
+result.customCards = parsed.customCards.filter(function (c) { return c && typeof c.id === "string" && typeof c.name === "string" && Array.isArray(c.sensors); }).map(function (c) { return { id: c.id, name: String(c.name).slice(0, 80), sensors: c.sensors.filter(function (k) { return typeof k === "string"; }), autoGpu: c.autoGpu === true, gpuDeviceId: typeof c.gpuDeviceId === "string" ? c.gpuDeviceId : null, autoSmart: c.autoSmart === true, smartDeviceKey: typeof c.smartDeviceKey === "string" ? c.smartDeviceKey : null }; });
 }
 if (parsed.cardConfig && typeof parsed.cardConfig === "object") result.cardConfig = parsed.cardConfig;
 if (typeof parsed.fpsPanelCollapsed === "boolean") result.fpsPanelCollapsed = parsed.fpsPanelCollapsed;
@@ -2106,14 +2113,19 @@ function restoreCompactDashboard() { try { setCompactDashboard(localStorage.getI
 function loadLayout(rawOverride) { try { var raw = rawOverride; if (raw === undefined) { var tab = dashboardTabs.find(function (item) { return item.id === activeTabId; }); raw = tab && tab.layout ? JSON.stringify(tab.layout) : localStorage.getItem(LAYOUT_KEY); } if (!raw) return {}; var p = JSON.parse(raw); return (p && typeof p === "object") ? p : {}; } catch (e) { console.error("Не удалось загрузить макет Dashboard:", e); return {}; } }
 function saveLayout() {
 var nl = Object.assign({}, layout);
-board.querySelectorAll(".card, .dashboard-widget").forEach(function (card) { var key = card.dataset.layoutKey || card.dataset.type; if (key) nl[key] = { left: Math.round(card.offsetLeft), top: Math.round(card.offsetTop), width: Math.round(card.offsetWidth), height: Math.round(card.offsetHeight), z: parseInt(card.style.zIndex || "1", 10) }; });
+board.querySelectorAll(".card, .dashboard-widget").forEach(function (card) { var key = card.dataset.layoutKey || card.dataset.type; if (key) { var previous = nl[key] || {}; nl[key] = { left: Math.round(card.offsetLeft), top: Math.round(card.offsetTop), width: Math.round(card.offsetWidth), height: Math.round(card.offsetHeight), z: parseInt(card.style.zIndex || "1", 10), pinned: previous.pinned === true }; } });
 layout = nl;
 try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) { console.error("Не удалось сохранить макет Dashboard:", e); }
 saveCurrentDashboardTab();
 }
 function resetLayout() {
 if (activeBoardView && activeBoardView.isActive() && typeof activeBoardView.reset === "function") activeBoardView.reset();
-else layout = {};
+else {
+var pinnedLayout = {};
+Object.keys(layout).forEach(function (key) { var position = layout[key]; if (position && position.pinned === true) pinnedLayout[key] = Object.assign({}, position); });
+pinnedLayout.__flow = true;
+layout = pinnedLayout;
+}
 zCounter = 10;
 try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) { console.error("Не удалось сбросить макет:", e); }
 saveCurrentDashboardTab(); createCards(); renderCachedSources(); showToast("Макет сброшен", "success");
@@ -2346,6 +2358,29 @@ adjustBoardHeight(); saveCurrentBoardLayout(); showToast("Элементы вы�
 }
 function getDefaultPosition(i) { var c = i % 4, r = Math.floor(i / 4); return { left: 12 + c * 370, top: 12 + r * 285, width: 350, height: 250, z: i + 1 }; }
 function createCardSettingsButton(id) { var b = el("button", "card-settings", "⚙️"); b.type = "button"; b.title = "Настройка датчиков"; b.addEventListener("click", function (e) { e.stopPropagation(); openCardSettings(id); }); return b; }
+function setCardPinState(card, pinned) {
+var key = card.dataset.layoutKey || card.dataset.type;
+var position = layout[key] || { left: card.offsetLeft, top: card.offsetTop, width: card.offsetWidth, height: card.offsetHeight, z: Number(card.style.zIndex) || 1 };
+position = Object.assign({}, position, { pinned: !!pinned });
+layout[key] = position;
+card.classList.toggle("pinned", !!pinned);
+var button = card.querySelector(".card-pin");
+if (button) { button.setAttribute("aria-pressed", pinned ? "true" : "false"); button.title = pinned ? "Открепить карточку" : "Закрепить карточку на месте"; button.setAttribute("aria-label", button.title); }
+saveCurrentBoardLayout();
+showToast(pinned ? "Карточка закреплена" : "Карточка откреплена", "info");
+}
+function createCardPinButton(card) {
+var button = el("button", "card-pin", "📌");
+var key = card.dataset.layoutKey || card.dataset.type;
+var pinned = !!(layout[key] && layout[key].pinned === true);
+button.type = "button";
+button.setAttribute("aria-pressed", pinned ? "true" : "false");
+button.title = pinned ? "Открепить карточку" : "Закрепить карточку на месте";
+button.setAttribute("aria-label", button.title);
+card.classList.toggle("pinned", pinned);
+button.addEventListener("click", function (event) { event.stopPropagation(); setCardPinState(card, !card.classList.contains("pinned")); });
+return button;
+}
 function sourceName(id) { var source = dataSources.find(function (item) { return item.id === (id || "local"); }); return source ? source.name : "Этот ПК"; }
 function createSourceBadge(id) { return el("span", "source-badge", sourceName(cardSourceId(id))); }
 function createFpsCardRemoveButton() { var button = el("button", "card-delete", "✕"); button.type = "button"; button.title = "Убрать карточку FPS"; button.setAttribute("aria-label", "Убрать карточку FPS"); button.addEventListener("click", function (event) { event.stopPropagation(); state.cards.fps = false; saveState(); createCards(); showToast("Карточка FPS убрана", "success"); }); return button; }
@@ -2364,6 +2399,7 @@ zCounter = Math.min(4000, Math.max(zCounter, Number(pos.z || 1)));
 var header = el("div", "card-header");
 header.appendChild(el("span", "icon", meta.icon));
 header.appendChild(el("span", "title", meta.title));
+header.appendChild(createCardPinButton(card));
 if (type === "fps") {
 header.appendChild(createFpsCardRemoveButton());
 } else {
@@ -2442,11 +2478,12 @@ card.style.height = Math.max(140, Number(pos.height || 250)) + "px";
 card.style.zIndex = Math.min(4000, Number(pos.z || 1));
 zCounter = Math.min(4000, Math.max(zCounter, Number(pos.z || 1)));
 var header = el("div", "card-header");
-header.appendChild(el("span", "icon", def.autoGpu ? "🎮" : "🧩"));
+header.appendChild(el("span", "icon", def.autoGpu ? "🎮" : def.autoSmart ? "🩺" : "🧩"));
 header.appendChild(el("span", "title", def.name));
 header.appendChild(createSourceBadge(def.id));
-header.appendChild(createCardSettingsButton(def.id));
-if (!def.autoGpu) {
+header.appendChild(createCardPinButton(card));
+if (!def.autoSmart) header.appendChild(createCardSettingsButton(def.id));
+if (!def.autoGpu && !def.autoSmart) {
 var del = el("button", "card-delete", "✕"); del.type = "button"; del.title = "Удалить карточку";
 del.addEventListener("click", function (e) { e.stopPropagation(); removeCustomCard(def.id); });
 header.appendChild(del);
@@ -2472,6 +2509,8 @@ renderCachedSources();
 }
 function createCards() {
 renderedCardSignatures = Object.create(null);
+if (layout && typeof layout.__flow === "boolean") smFlowEnabled = layout.__flow;
+else smFlowEnabled = smFlowIsFirstLaunch();
 clearNode(board); var idx = 0;
 if (activeBoardView && activeBoardView.isActive()) {
 activeBoardView.render();
@@ -2480,21 +2519,32 @@ applyBoardGrid();
 return;
 }
 var localData = sourceData.local, gpuSourceData = sourceData[cardSourceId("gpu")] || localData, hasPerGpuData = !!(gpuSourceData && Array.isArray(gpuSourceData.gpu_devices) && gpuSourceData.gpu_devices.length);
-CARD_TYPES.forEach(function (t) { if (state.cards[t] && t !== "coffee" && !(t === "gpu" && hasPerGpuData)) { board.appendChild(createStandardCard(t, idx)); idx++; } });
-state.customCards.forEach(function (d) { if (d.autoGpu) { if (!state.cards.gpu) return; var data = sourceData[cardSourceId(d.id)], devices = data && Array.isArray(data.gpu_devices) ? data.gpu_devices : []; if (!devices.some(function (device) { return device && device.identifier === d.gpuDeviceId; })) return; } board.appendChild(createCustomCard(d, idx)); idx++; });
+function appendStandard(type) { if (state.cards[type] && !(type === "gpu" && hasPerGpuData)) { board.appendChild(createStandardCard(type, idx)); idx++; } }
+function customCardIsVisible(card) {
+if (card.autoGpu) { if (!state.cards.gpu) return false; var data = sourceData[cardSourceId(card.id)], devices = data && Array.isArray(data.gpu_devices) ? data.gpu_devices : []; if (!devices.some(function (device) { return device && device.identifier === card.gpuDeviceId; })) return false; }
+if (card.autoSmart) { if (!state.cards.smart) return false; var smartData = sourceData[cardSourceId(card.id)], smartDevices = getSmartDevices(smartData); if (!findSmartDevice(smartDevices, card.smartDeviceKey)) return false; }
+return true;
+}
+["cpu", "gpu"].forEach(appendStandard);
+state.customCards.filter(function (card) { return card.autoGpu && customCardIsVisible(card); }).forEach(function (card) { board.appendChild(createCustomCard(card, idx)); idx++; });
+["ram", "disks"].forEach(appendStandard);
+state.customCards.filter(function (card) { return card.autoSmart && customCardIsVisible(card); }).forEach(function (card) { board.appendChild(createCustomCard(card, idx)); idx++; });
+["network", "motherboard", "smart", "fans", "system", "battery", "fps", "other"].forEach(appendStandard);
+state.customCards.filter(function (card) { return !card.autoGpu && !card.autoSmart; }).forEach(function (card) { board.appendChild(createCustomCard(card, idx)); idx++; });
 adjustBoardHeight(); applyBoardGrid();
 if (latestFpsStatus) renderFpsCard(latestFpsStatus);
+if (smFlowEnabled) requestAnimationFrame(smFlowLayoutReflow);
 }
 function bringToFront(c) { zCounter = Math.min(4000, zCounter + 1); c.style.zIndex = zCounter; }
 function adjustBoardHeight() { var mb = 0; board.querySelectorAll(".card, .dashboard-widget").forEach(function (c) { var b = c.offsetTop + c.offsetHeight; if (b > mb) mb = b; }); var contentHeight = mb + 45; board.style.setProperty("--board-content-height", contentHeight + "px"); var win = document.querySelector(".window"); if (win && win.classList.contains("window-resizable")) { board.style.minHeight = "0"; return; } board.style.minHeight = Math.max(520, contentHeight) + "px"; }
 function makeDraggable(card, handle) {
 handle.addEventListener("pointerdown", function (ev) {
-if (locked) return; if (ev.button === 2) return; if (ev.target.closest("button, input, select, textarea, a")) return;
+if (locked || card.classList.contains("pinned")) return; if (ev.button === 2) return; if (ev.target.closest("button, input, select, textarea, a")) return;
 ev.preventDefault(); try { card.setPointerCapture(ev.pointerId); } catch (e) {}
 bringToFront(card);
 var sx = ev.clientX, sy = ev.clientY, sl = card.offsetLeft, st = card.offsetTop, startScrollTop = board.scrollTop;
 card.classList.add("dragging");
-function setDragPosition(e) { var z = dashboardScaleFactor || 1; var nl = snapValue(sl + (e.clientX - sx) / z), nt = snapValue(st + (e.clientY - sy) / z + (board.scrollTop - startScrollTop)); card.style.left = Math.max(0, nl) + "px"; card.style.top = Math.max(0, nt) + "px"; }
+function setDragPosition(e) { var z = dashboardScaleFactor || 1; var nl = snapValue(sl + (e.clientX - sx) / z), nt = snapValue(st + (e.clientY - sy) / z + (board.scrollTop - startScrollTop)), metrics = smFlowBoardMetrics(), maxLeft = metrics ? Math.max(0, metrics.avail - card.offsetWidth) : nl; card.style.left = Math.max(0, Math.min(maxLeft, nl)) + "px"; card.style.top = Math.max(0, nt) + "px"; if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) > 3 && smFlowEnabled) { smFlowEnabled = false; layout.__flow = false; } }
 function onMove(e) {
 setDragPosition(e);
 adjustBoardHeight();
@@ -2519,7 +2569,7 @@ card.addEventListener("pointermove", onMove); card.addEventListener("pointerup",
 function makeResizable(card) {
 card.querySelectorAll(".resize-handle").forEach(function (handle) {
 handle.addEventListener("pointerdown", function (ev) {
-if (locked) return; ev.preventDefault(); ev.stopPropagation();
+if (locked || card.classList.contains("pinned")) return; ev.preventDefault(); ev.stopPropagation();
 try { handle.setPointerCapture(ev.pointerId); } catch (e) {}
 bringToFront(card);
 var dir = handle.dataset.dir || "", sx = ev.clientX, sy = ev.clientY, sl = card.offsetLeft, st = card.offsetTop, sw = card.offsetWidth, sh = card.offsetHeight, minW = 220, minH = 140;
@@ -2531,6 +2581,10 @@ if (dir.includes("w")) { nw = snapValue(sw - dx); nl = sl + sw - nw; }
 if (dir.includes("n")) { nh = snapValue(sh - dy); nt = st + sh - nh; }
 if (nw < minW) { if (dir.includes("w")) nl = sl + sw - minW; nw = minW; }
 if (nh < minH) { if (dir.includes("n")) nt = st + sh - minH; nh = minH; }
+var metrics = smFlowBoardMetrics(), maxW = metrics ? Math.max(1, metrics.avail - Math.max(0, nl)) : nw;
+if (nw > maxW) { if (dir.includes("w")) nl = Math.max(0, sl + sw - maxW); nw = maxW; }
+if (metrics && nl + nw > metrics.avail) nl = Math.max(0, metrics.avail - nw);
+if (smFlowEnabled && (Math.abs(dx) + Math.abs(dy) > 3)) { smFlowEnabled = false; layout.__flow = false; }
 card.style.left = Math.max(0, nl) + "px"; card.style.top = Math.max(0, nt) + "px"; card.style.width = nw + "px"; card.style.height = nh + "px";
 }
 function onUp(e) { try { handle.releasePointerCapture(e.pointerId); } catch (e) {} handle.removeEventListener("pointermove", onMove); handle.removeEventListener("pointerup", onUp); handle.removeEventListener("pointercancel", onUp); adjustBoardHeight(); saveCurrentBoardLayout(); }
@@ -2938,6 +2992,54 @@ return !!document.getElementById(card.id) !== cardDevices.some(function (device)
 if (added || visibilityChanged) { if (added) saveState(); createCards(); }
 return added;
 }
+function getSmartStatusInfo(data) {
+var smart = data && data.smart;
+if (Array.isArray(smart)) return { enabled: true, status: smart.length ? "ready" : "empty", devices: smart };
+if (smart && typeof smart === "object") return smart;
+return { enabled: true, status: "empty", devices: [] };
+}
+function getSmartDevices(data) {
+var smart = getSmartStatusInfo(data), devices = Array.isArray(smart.devices) ? smart.devices : [];
+return devices.filter(function (disk) { return disk && typeof disk === "object"; });
+}
+function smartDeviceKey(disk, index) {
+if (!disk || typeof disk !== "object") return "disk-" + index;
+var device = disk.device ? String(disk.device).trim() : "";
+var serial = disk.serial_number ? String(disk.serial_number).trim() : "";
+if (device) return device;
+if (serial) return serial;
+return String(disk.model || "накопитель").trim() + "#" + index;
+}
+function findSmartDevice(devices, key) {
+if (!Array.isArray(devices) || !key) return null;
+for (var i = 0; i < devices.length; i++) { if (smartDeviceKey(devices[i], i) === key) return devices[i]; }
+return null;
+}
+function smartAutoCardId(sourceId, deviceKey) { var text = (sourceId || "local") + "||" + deviceKey, hash = 2166136261; for (var i = 0; i < text.length; i++) { hash ^= text.charCodeAt(i); hash = Math.imul(hash, 16777619); } return "custom-smart-" + (hash >>> 0).toString(36); }
+function ensureDefaultSmartCards(data, sourceId) {
+var devices = getSmartDevices(data);
+if (!state.cards.smart) return false;
+var added = false;
+devices.forEach(function (disk, index) {
+var deviceKey = smartDeviceKey(disk, index);
+var id = smartAutoCardId(sourceId || "local", deviceKey);
+if (state.customCards.some(function (card) { return card.id === id; })) return;
+var name = "SMART — " + (disk.model || disk.device || "Накопитель");
+var sameModel = devices.filter(function (candidate) { return candidate && candidate.model === disk.model; }).length > 1;
+if (sameModel) { var duplicateIndex = devices.filter(function (candidate, candidateIndex) { return candidateIndex <= index && candidate && candidate.model === disk.model; }).length; name += " (накопитель " + duplicateIndex + ")"; }
+state.customCards.push({ id: id, name: name, sensors: [], autoSmart: true, smartDeviceKey: deviceKey });
+normalizeCardConfig(id).sourceId = sourceId || "local";
+added = true;
+});
+var visibilityChanged = state.customCards.some(function (card) {
+if (!card.autoSmart) return false;
+var cardData = sourceData[cardSourceId(card.id)], cardDevices = getSmartDevices(cardData);
+var visible = state.cards.smart && !!findSmartDevice(cardDevices, card.smartDeviceKey);
+return !!document.getElementById(card.id) !== visible;
+});
+if (added || visibilityChanged) { if (added) saveState(); createCards(); }
+return added;
+}
 function findCustomSensor(key) {
 var sensor = otherIndex.get(key);
 if (sensor || String(key).startsWith("gpu:") || String(key).startsWith("raw:")) return sensor || null;
@@ -2950,6 +3052,7 @@ if (!d || typeof d !== "object" || document.hidden) return;
 sourceId = sourceId || "local";
 buildOtherIndex(d, sourceId);
 ensureDefaultGpuCards(d, sourceId);
+ensureDefaultSmartCards(d, sourceId);
 if (sourceId === "local" && document.body.classList.contains("terminal-mode")) renderTerminalOutput(d);
 if (cardUsesSource("cpu", sourceId)) renderCardIfChanged("cpu", [d.cpu, d.cpu_percent, addedSensorData("cpu")], function () { updateCpu(d); renderAdditionalCardSensors("cpu"); });
 if (cardUsesSource("gpu", sourceId)) renderCardIfChanged("gpu", [d.gpu, addedSensorData("gpu")], function () { updateGpu(d); renderAdditionalCardSensors("gpu"); });
@@ -3028,8 +3131,12 @@ return;
 if (smart.status === "scanning") body.appendChild(line("SMART", "Обновление выполняется; показаны последние сохранённые данные.", "warning"));
 else if (smart.status === "partial") body.appendChild(line("SMART", "Не все накопители удалось обновить; для них сохранены последние успешные данные.", "warning"));
 else if (smart.status === "error") body.appendChild(line("SMART", "Не удалось обновить данные; показаны последние успешные данные.", "warning"));
-devices.forEach(function (disk) {
-if (!disk || typeof disk !== "object") return;
+body.appendChild(line("Накопителей", String(devices.length)));
+body.appendChild(line("Состояние опроса", smart.status === "ready" ? "Готов" : smart.status === "scanning" ? "Идёт сканирование" : smart.status === "partial" ? "Обновлено частично" : "Ошибка обновления", smart.status === "ready" ? "ok" : "warning"));
+}
+function renderSmartDeviceCard(def, disk, body) {
+clearNode(body);
+if (!disk || typeof disk !== "object") { body.appendChild(line("Накопитель", "Данные недоступны")); return; }
 var title = disk.model || disk.device || "Накопитель";
 if (isNumber(disk.capacity_bytes) && disk.capacity_bytes > 0) title += " · " + (disk.capacity_bytes / 1e9).toLocaleString("ru-RU", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " ГБ";
 body.appendChild(el("div", "section-title", title + (disk.device ? " · " + disk.device : "")));
@@ -3057,7 +3164,6 @@ body.appendChild(line("Переназначенные секторы", isNumber(
 body.appendChild(line("Ожидающие секторы", isNumber(disk.pending_sectors) ? fmtInt(disk.pending_sectors) : "—", disk.pending_sectors > 0 ? "danger" : ""));
 body.appendChild(line("Неисправимые ошибки", isNumber(disk.uncorrectable_errors) ? fmtInt(disk.uncorrectable_errors) : "—", disk.uncorrectable_errors > 0 ? "danger" : ""));
 body.appendChild(line("Ошибки носителя", isNumber(disk.media_errors) ? fmtInt(disk.media_errors) : "—", disk.media_errors > 0 ? "danger" : ""));
-});
 }
 function updateFans(d) { var b = getBody("fans"); if (!b) return; clearNode(b); var fans = Array.isArray(d.fans) ? d.fans : [], vc = 0;
 fans.forEach(function (f, i) { if (!f || typeof f !== "object") return; var k = "fan:" + i + ":" + (f.name || "вентилятор"); if (isSensorHidden("fans", k)) return; b.appendChild(line(getSensorLabel("fans", k, f.name || ("Вентилятор " + i)), fmtInt(f.rpm, "RPM"), null, k)); vc++; });
@@ -3201,6 +3307,11 @@ renderAdditionalCardSensors(def.id);
 function updateCustomCards(sourceId) {
 state.customCards.forEach(function (def) {
 if (!cardUsesSource(def.id, sourceId)) return;
+if (def.autoSmart) {
+var smartData = sourceData[cardSourceId(def.id)] || {}, smartDevices = getSmartDevices(smartData), disk = findSmartDevice(smartDevices, def.smartDeviceKey);
+renderCardIfChanged(def.id, [disk], function (body) { renderSmartDeviceCard(def, disk, body); });
+return;
+}
 if (def.autoGpu) {
 var data = sourceData[cardSourceId(def.id)] || {}, devices = Array.isArray(data.gpu_devices) ? data.gpu_devices : [], device = devices.find(function (candidate) { return candidate && candidate.identifier === def.gpuDeviceId; });
 renderCardIfChanged(def.id, [device, data.gpu, addedSensorData(def.id)], function (body) { renderGpuDeviceCard(def, device, data, body); });
@@ -3630,7 +3741,7 @@ function savePresets(p) { try { localStorage.setItem(PRESETS_STORAGE_KEY, JSON.s
 function normalizePresetStateBase(raw) { var r = defaultState(); if (!raw || typeof raw !== "object") return r; var ai = [1000, 2000, 5000, 10000, 30000, 60000], iv = Number(raw.interval); if (ai.includes(iv)) r.interval = iv; if (typeof raw.dark === "boolean") r.dark = raw.dark; if (raw.cards && typeof raw.cards === "object") CARD_TYPES.forEach(function (t) { if (typeof raw.cards[t] === "boolean") r.cards[t] = raw.cards[t]; }); if (Array.isArray(raw.customCards)) r.customCards = raw.customCards.filter(function (c) { return c && typeof c.id === "string" && /^[A-Za-z0-9_-]+$/.test(c.id) && typeof c.name === "string" && Array.isArray(c.sensors); }).map(function (c) { return { id: c.id, name: String(c.name).slice(0, 80), sensors: c.sensors.filter(function (k) { return typeof k === "string"; }) }; }); if (raw.cardConfig && typeof raw.cardConfig === "object") { var cfg = {}; Object.keys(raw.cardConfig).forEach(function (cid) { var item = raw.cardConfig[cid]; if (!item || typeof item !== "object") return; var h = Array.isArray(item.hidden) ? item.hidden.filter(function (k) { return typeof k === "string"; }) : [], l = {}, a = Array.isArray(item.addedSensors) ? item.addedSensors.filter(function (k) { return typeof k === "string"; }) : [], o = Array.isArray(item.sensorOrder) ? item.sensorOrder.filter(function (k) { return typeof k === "string"; }) : []; if (item.labels && typeof item.labels === "object") Object.keys(item.labels).forEach(function (k) { var v = item.labels[k]; if (typeof k === "string" && typeof v === "string" && v.trim()) l[k] = v.trim().slice(0, 120); }); cfg[cid] = { hidden: h, labels: l, addedSensors: a, sensorOrder: o }; }); r.cardConfig = cfg; } if (raw.snap && typeof raw.snap === "object") { if (typeof raw.snap.enabled === "boolean") r.snap.enabled = raw.snap.enabled; var sz = Number(raw.snap.size); if (GRID_SIZES.includes(sz)) r.snap.size = sz; } return r; }
 function normalizePresetState(raw) {
 var result = normalizePresetStateBase(raw);
-if (raw && Array.isArray(raw.customCards)) result.customCards.forEach(function (card) { var saved = raw.customCards.find(function (item) { return item && item.id === card.id; }); if (!saved) return; card.autoGpu = saved.autoGpu === true; card.gpuDeviceId = typeof saved.gpuDeviceId === "string" ? saved.gpuDeviceId : null; });
+if (raw && Array.isArray(raw.customCards)) result.customCards.forEach(function (card) { var saved = raw.customCards.find(function (item) { return item && item.id === card.id; }); if (!saved) return; card.autoGpu = saved.autoGpu === true; card.gpuDeviceId = typeof saved.gpuDeviceId === "string" ? saved.gpuDeviceId : null; card.autoSmart = saved.autoSmart === true; card.smartDeviceKey = typeof saved.smartDeviceKey === "string" ? saved.smartDeviceKey : null; });
 if (raw && Array.isArray(raw.terminalSensors)) result.terminalSensors = raw.terminalSensors.filter(function (key, index, values) { return typeof key === "string" && values.indexOf(key) === index; });
 if (raw && raw.cardConfig && typeof raw.cardConfig === "object") Object.keys(raw.cardConfig).forEach(function (id) {
 var config = result.cardConfig[id], sourceId = raw.cardConfig[id] && raw.cardConfig[id].sourceId;
@@ -3638,7 +3749,7 @@ if (config && typeof sourceId === "string") config.sourceId = sourceId;
 });
 return result;
 }
-function normalizePresetLayout(raw) { var r = {}; if (!raw || typeof raw !== "object") return r; Object.keys(raw).forEach(function (k) { var p = raw[k]; if (!p || typeof p !== "object") return; var l = Number(p.left), t = Number(p.top), w = Number(p.width), h = Number(p.height), z = Number(p.z); if (Number.isFinite(l) && Number.isFinite(t) && Number.isFinite(w) && Number.isFinite(h)) r[k] = { left: Math.max(0, Math.round(l)), top: Math.max(0, Math.round(t)), width: Math.max(100, Math.round(w)), height: Math.max(80, Math.round(h)), z: Number.isFinite(z) ? Math.max(1, Math.round(z)) : 1 }; }); return r; }
+function normalizePresetLayout(raw) { var r = {}; if (!raw || typeof raw !== "object") return r; Object.keys(raw).forEach(function (k) { var p = raw[k]; if (k === "__flow" && typeof p === "boolean") { r.__flow = p; return; } if (!p || typeof p !== "object") return; var l = Number(p.left), t = Number(p.top), w = Number(p.width), h = Number(p.height), z = Number(p.z); if (Number.isFinite(l) && Number.isFinite(t) && Number.isFinite(w) && Number.isFinite(h)) r[k] = { left: Math.max(0, Math.round(l)), top: Math.max(0, Math.round(t)), width: Math.max(100, Math.round(w)), height: Math.max(80, Math.round(h)), z: Number.isFinite(z) ? Math.max(1, Math.round(z)) : 1, pinned: p.pinned === true }; }); return r; }
 function normalizePresetObject(raw) { if (!raw || typeof raw !== "object") return null; var hs = raw.state && typeof raw.state === "object", hl = raw.layout && typeof raw.layout === "object"; if (!hs && !hl) return null; return { id: typeof raw.id === "string" && /^[A-Za-z0-9_-]+$/.test(raw.id) ? raw.id : generatePresetId(), name: String(raw.name || "Пресет").slice(0, 80), createdAt: typeof raw.createdAt === "string" ? raw.createdAt : new Date().toISOString(), updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : new Date().toISOString(), state: normalizePresetState(hs ? raw.state : {}), layout: normalizePresetLayout(hl ? raw.layout : {}) }; }
 function saveCurrentAsPreset() { var inp = document.getElementById("presetNameInput"); if (!inp) return; var presets = loadPresets(), name = inp.value.trim() || ("Пресет " + (Object.keys(presets).length + 1)); saveState(); saveLayout(); var preset = { id: generatePresetId(), name: name.slice(0, 80), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), state: JSON.parse(JSON.stringify(state)), layout: JSON.parse(JSON.stringify(layout)) }; presets[preset.id] = preset; savePresets(presets); inp.value = ""; renderPresetsList(); showToast("Пресет сохранён", "success"); }
 function applyPreset(id) { var presets = loadPresets(), preset = presets[id]; if (!preset) { showToast("Пресет не найден", "error"); return; } if (!confirm("Применить пресет \"" + preset.name + "\"?\nТекущий дашборд будет заменён этим пресетом.")) return; state = normalizePresetState(preset.state); if (Array.isArray(preset.state && preset.state.terminalSensors)) state.terminalSensors = preset.state.terminalSensors.filter(function (key, index, values) { return typeof key === "string" && values.indexOf(key) === index; }); layout = normalizePresetLayout(preset.layout); saveState(); try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) { console.error("Не удалось сохранить макет пресета:", e); } applyTheme(); syncSettings(); updateSnapUI(); createCards(); renderCachedSources(); renderPresetsList(); showToast("Пресет применён", "success"); }
@@ -4015,20 +4126,18 @@ window.addEventListener("resize", adjustBoardHeight);
 
 /* SM_FLOW_LAYOUT_V2 start */
 var smFlowPending = false;
+var smFlowEnabled = false;
+var smFlowLastWidth = 0;
+var smFlowReflowScheduled = false;
 function smFlowBoardMetrics() {
   var board = document.getElementById("grid");
   if (!board) return null;
   var cs = getComputedStyle(board);
   var padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
-  return { board: board, avail: Math.max(100, board.clientWidth - padL - padR) };
+  return { board: board, avail: Math.max(1, board.clientWidth - padL - padR) };
 }
 function smFlowIsFirstLaunch() {
-  try {
-    var raw = localStorage.getItem(LAYOUT_KEY);
-    if (!raw) return true;
-    var obj = JSON.parse(raw);
-    return !obj || Object.keys(obj).length === 0;
-  } catch (e) { return true; }
+  return !layout || !Object.keys(layout).some(function (key) { return key !== "__flow"; });
 }
 function smFlowOverflows() {
   var m = smFlowBoardMetrics(); if (!m) return false;
@@ -4041,55 +4150,104 @@ function smFlowLayoutReflow() {
   var m = smFlowBoardMetrics(); if (!m) return;
   var board = m.board, avail = m.avail;
   var cards = Array.prototype.slice.call(board.querySelectorAll(".card"));
+  smFlowLastWidth = board.clientWidth;
   if (!cards.length) return;
-  var stdW = cards[0].offsetWidth || 300;
   var gap = 12;
-  if (cards.length > 1) { var g = cards[1].offsetLeft - (cards[0].offsetLeft + cards[0].offsetWidth); if (g > 0 && g < 200) gap = g; }
-  var cols = Math.max(1, Math.floor((avail + gap) / (stdW + gap)));
-  var y = 0, idx = 0;
-  while (idx < cards.length) {
-    var row = cards.slice(idx, idx + cols);
-    var n = row.length;
-    var base = n * stdW + (n - 1) * gap;
-    var leftover = avail - base;
-    var w = stdW;
-    if (leftover > 0 && leftover < stdW) w = stdW + leftover / n;
-    var x = 0, maxH = 0;
-    for (var i = 0; i < n; i++) {
-      var el = row[i];
-      var key = el.id.indexOf("card-") === 0 ? el.id.slice(5) : el.id;
-      var h = el.offsetHeight || 220;
-      var z = (layout[key] && layout[key].z) || (idx + i + 1);
-      el.style.left = Math.round(x) + "px";
-      el.style.top = Math.round(y) + "px";
-      el.style.width = Math.round(w) + "px";
-      el.style.height = Math.round(h) + "px";
-      el.style.zIndex = z;
-      layout[key] = { left: Math.round(x), top: Math.round(y), width: Math.round(w), height: Math.round(h), z: z };
-      x += w + gap; if (h > maxH) maxH = h;
-    }
-    y += maxH + gap; idx += n;
+  var occupied = [];
+  function getKey(card) { return card.dataset.layoutKey || card.dataset.type; }
+  function dimensions(card, stored) {
+    return {
+      width: Math.min(avail, Math.max(Math.min(100, avail), Number(stored.width) || card.offsetWidth || 350)),
+      height: Math.max(80, Number(stored.height) || card.offsetHeight || 220)
+    };
   }
-  try { if (typeof saveLayout === "function") saveLayout(); else localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) {}
+  function storePosition(card, x, y, size, pinned) {
+    var key = getKey(card), previous = layout[key] || {}, z = Number(previous.z) || Number(card.style.zIndex) || 1;
+    card.style.left = Math.round(x) + "px";
+    card.style.top = Math.round(y) + "px";
+    card.style.width = Math.round(size.width) + "px";
+    card.style.height = Math.round(size.height) + "px";
+    card.style.zIndex = z;
+    layout[key] = { left: Math.round(x), top: Math.round(y), width: Math.round(size.width), height: Math.round(size.height), z: z, pinned: !!pinned };
+  }
+  cards.forEach(function (card) {
+    var key = getKey(card), stored = layout[key] || {};
+    if (stored.pinned !== true) return;
+    var size = dimensions(card, stored);
+    var x = Math.max(0, Math.min(avail - size.width, Number(stored.left) || 0));
+    var y = Math.max(0, Number(stored.top) || 0);
+    storePosition(card, x, y, size, true);
+    occupied.push({ left: x, top: y, right: x + size.width, bottom: y + size.height });
+  });
+  cards.forEach(function (card) {
+    var key = getKey(card), stored = layout[key] || {};
+    if (stored.pinned === true) return;
+    var size = dimensions(card, stored), candidateYs = [0];
+    occupied.forEach(function (rect) { candidateYs.push(rect.bottom + gap); });
+    candidateYs = candidateYs.filter(function (value, index, values) { return values.indexOf(value) === index; }).sort(function (a, b) { return a - b; });
+    var placed = null;
+    candidateYs.some(function (y) {
+      var x = 0;
+      while (x + size.width <= avail) {
+        var collision = null;
+        for (var i = 0; i < occupied.length; i++) {
+          var rect = occupied[i];
+          if (x < rect.right && x + size.width > rect.left && y < rect.bottom && y + size.height > rect.top) { collision = rect; break; }
+        }
+        if (!collision) { placed = { left: x, top: y }; return true; }
+        x = collision.right + gap;
+      }
+      return false;
+    });
+    if (!placed) placed = { left: 0, top: occupied.reduce(function (bottom, rect) { return Math.max(bottom, rect.bottom); }, 0) + gap };
+    storePosition(card, placed.left, placed.top, size, false);
+    occupied.push({ left: placed.left, top: placed.top, right: placed.left + size.width, bottom: placed.top + size.height });
+  });
+  smFlowEnabled = true;
+  layout.__flow = true;
+  try { if (typeof saveLayout === "function") saveLayout(); else localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout)); } catch (e) { console.error("Не удалось сохранить адаптивную раскладку:", e); }
   if (typeof adjustBoardHeight === "function") adjustBoardHeight();
 }
 smFlowPending = smFlowIsFirstLaunch();
+smFlowEnabled = smFlowPending || layout.__flow === true;
 var smFlowOrigMakeResizable = makeWindowResizable;
 makeWindowResizable = function () {
   var r = smFlowOrigMakeResizable.apply(this, arguments);
   requestAnimationFrame(function () { requestAnimationFrame(function () {
-    if (smFlowPending) { smFlowPending = false; smFlowLayoutReflow(); }
-    else if (smFlowOverflows()) { smFlowLayoutReflow(); }
+    if (smFlowPending) smFlowPending = false;
+    if (smFlowEnabled || smFlowOverflows()) { smFlowEnabled = true; smFlowLayoutReflow(); }
   }); });
   return r;
 };
 var smFlowOrigResetLayout = resetLayout;
 resetLayout = function () {
   var r = smFlowOrigResetLayout.apply(this, arguments);
+  smFlowEnabled = true;
+  layout.__flow = true;
   smFlowPending = false;
   smFlowLayoutReflow();
   return r;
 };
+window.addEventListener("resize", function () {
+  var metrics = smFlowBoardMetrics();
+  if (!metrics || metrics.board.clientWidth === smFlowLastWidth || smFlowReflowScheduled) return;
+  smFlowLastWidth = metrics.board.clientWidth;
+  if (!smFlowEnabled && !smFlowOverflows()) return;
+  smFlowEnabled = true;
+  smFlowReflowScheduled = true;
+  requestAnimationFrame(function () { smFlowReflowScheduled = false; smFlowLayoutReflow(); });
+});
+if (typeof ResizeObserver === "function") {
+  new ResizeObserver(function () {
+    var metrics = smFlowBoardMetrics();
+    if (!metrics || metrics.board.clientWidth === smFlowLastWidth || smFlowReflowScheduled) return;
+    smFlowLastWidth = metrics.board.clientWidth;
+    if (!smFlowEnabled && !smFlowOverflows()) return;
+    smFlowEnabled = true;
+    smFlowReflowScheduled = true;
+    requestAnimationFrame(function () { smFlowReflowScheduled = false; smFlowLayoutReflow(); });
+  }).observe(board);
+}
 /* SM_FLOW_LAYOUT_V2 end */
 
 function init() {

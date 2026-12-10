@@ -18,6 +18,13 @@ if not exist "PawnIO_setup.exe" (
     exit /b 1
 )
 
+if not exist "smartmontools-7.5.win32-setup.exe" (
+    echo ERROR: smartmontools-7.5.win32-setup.exe is required to build the complete distribution.
+    echo Save the smartmontools 7.5 Windows installer with this exact name in the project root.
+    pause
+    exit /b 1
+)
+
 echo === Building SystemMonitor ===
 echo.
 

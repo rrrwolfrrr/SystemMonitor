@@ -13,6 +13,7 @@ REQUIRED = (
     "PresentMon-2.6.0-x64.exe",
     "PRESENTMON_LICENSE.txt",
     "PawnIO_setup.exe",
+    "smartmontools-7.5.win32-setup.exe",
     "templates/dashboard.html",
     "templates/MobileDashboard.html",
     "templates/all_sensors.html",

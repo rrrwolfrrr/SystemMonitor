@@ -94,7 +94,11 @@ function normalizeFullProfileState(raw) {
                     name: String(card.name).slice(0, 80),
                     sensors: card.sensors.filter(function (key) {
                         return typeof key === "string";
-                    })
+                    }),
+                    autoGpu: card.autoGpu === true,
+                    gpuDeviceId: typeof card.gpuDeviceId === "string" ? card.gpuDeviceId : null,
+                    autoSmart: card.autoSmart === true,
+                    smartDeviceKey: typeof card.smartDeviceKey === "string" ? card.smartDeviceKey : null
                 };
             });
     }
@@ -160,6 +164,11 @@ function normalizeFullProfileLayout(raw) {
     Object.keys(raw).forEach(function (key) {
         const pos = raw[key];
 
+        if (key === "__flow" && typeof pos === "boolean") {
+            result.__flow = pos;
+            return;
+        }
+
         if (!pos || typeof pos !== "object") {
             return;
         }
@@ -181,7 +190,8 @@ function normalizeFullProfileLayout(raw) {
                 top: Math.max(0, Math.round(top)),
                 width: Math.max(100, Math.round(width)),
                 height: Math.max(80, Math.round(height)),
-                z: Number.isFinite(z) ? Math.max(1, Math.round(z)) : 1
+                z: Number.isFinite(z) ? Math.max(1, Math.round(z)) : 1,
+                pinned: pos.pinned === true
             };
         }
     });

@@ -22,6 +22,7 @@ binaries = [
     ('LibreHardwareMonitorLib.dll', '.'),
     ('PresentMon-2.6.0-x64.exe', '.'),
     ('PawnIO_setup.exe', '.'),
+    ('smartmontools-7.5.win32-setup.exe', '.'),
     ('Aga.Controls.dll', '.'),
     ('BlackSharp.Core.dll', '.'),
     ('DiskInfoToolkit.dll', '.'),
