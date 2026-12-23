@@ -300,7 +300,7 @@ class HttpContractTests(unittest.TestCase):
         self.assertIn('["cpu", "gpu"].forEach(appendStandard);', html)
         self.assertIn('["ram", "disks"].forEach(appendStandard);', html)
         self.assertIn('state.customCards.filter(function (card) { return card.autoSmart && customCardIsVisible(card); })', html)
-        self.assertIn('["network", "motherboard", "smart", "fans", "system", "battery", "fps", "other"].forEach(appendStandard);', html)
+        self.assertIn('["network", "motherboard", "smart", "fans", "system", "power", "battery", "fps", "powerstats", "other"].forEach(appendStandard);', html)
         self.assertIn("function createCardPinButton(card)", html)
         self.assertIn("pinned: previous.pinned === true", html)
         self.assertIn('position.pinned === true) pinnedLayout[key]', html)
@@ -544,3 +544,307 @@ class HttpContractTests(unittest.TestCase):
         response = self.client.get("/api/diagnostics")
         self.assertEqual(response.status_code, 200)
         self.assertIn("providers", response.get_json())
+
+    def test_power_stats_endpoint_requires_collector(self):
+        response = self.client.get("/api/power-stats")
+        self.assertEqual(response.status_code, 503)
+
+
+def _sensor(hardware, name, type_, unit, value, identifier):
+    return {
+        "hardware": hardware,
+        "subhardware": None,
+        "type": type_,
+        "name": name,
+        "value": value,
+        "unit": unit,
+        "identifier": identifier,
+    }
+
+
+class PowerStatsContractTests(unittest.TestCase):
+    """Контракт сбора статистики энергопотребления (power_stats + /api/power-stats)."""
+
+    def setUp(self):
+        import tempfile
+        import storage
+        from power_stats import PowerStatsCollector
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = patch.object(storage, "DATA_DIR", tmp.name)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.collector = PowerStatsCollector()
+        self.app = Flask(__name__, template_folder="templates")
+        register_routes(self.app, FakeCache(), FakeLibre(), power_stats_instance=self.collector)
+        self.client = self.app.test_client()
+
+    def test_default_config_and_empty_stats(self):
+        cfg = self.collector.get_config()
+        self.assertTrue(cfg["enabled"])
+        self.assertEqual(cfg["interval"], 5.0)
+        self.assertEqual(cfg["sensor_count"], 0)
+        stats = self.client.get("/api/power-stats?period=day").get_json()
+        self.assertEqual(stats["period"], "day")
+        self.assertFalse(stats["has_data"])
+        self.assertIsNone(stats["total"])
+
+    def test_config_endpoint_saves_sensor_visibility(self):
+        response = self.client.post(
+            "/api/power-stats/config",
+            json={"enabled": True, "interval": 4, "sensors": {"CPU||Package||Power": "Процессор"}},
+        )
+        self.assertEqual(response.status_code, 200)
+        cfg = response.get_json()
+        self.assertEqual(cfg["interval"], 4.0)
+        self.assertEqual(cfg["sensors"], {"CPU||Package||Power": "Процессор"})
+        # Запрос без JSON-объекта отклоняется.
+        bad = self.client.post("/api/power-stats/config", json="not-a-dict")
+        self.assertEqual(bad.status_code, 400)
+
+    def test_stats_aggregate_watts_and_separate_volts(self):
+        import time
+
+        self.client.post("/api/power-stats/config", json={"sensors": {
+            "CPU||Package||Power": "Процессор",
+            "GPU||Core||Voltage": "Видеокарта (напряжение)",
+        }})
+        now = time.time()
+        sensors = [
+            _sensor("CPU", "Package", "Power", "W", 100.0, "cpu/0/package/power"),
+            _sensor("GPU", "GPU Core", "Voltage", "V", 1.1, "gpu/0/core/voltage"),
+            _sensor("CPU", "Load", "Load", "%", 50.0, "cpu/0/load"),
+        ]
+        self.assertTrue(self.collector.sample(sensors, now=now))
+        self.assertTrue(self.collector.sample(
+            [_sensor("CPU", "Package", "Power", "W", 140.0, "cpu/0/package/power")],
+            now=now + 10,
+        ))
+        stats = self.client.get("/api/power-stats?period=day").get_json()
+        self.assertTrue(stats["has_data"])
+        self.assertEqual(stats["total"]["avg"], 120.0)
+        self.assertEqual(stats["total"]["max"], 140.0)
+        self.assertEqual(stats["total"]["min"], 100.0)
+        self.assertEqual(stats["total"]["samples"], 2)
+        by_key = {item["key"]: item for item in stats["sensors"]}
+        self.assertIn("CPU||Package||Power", by_key)
+        self.assertTrue(by_key["CPU||Package||Power"]["is_watts"])
+        self.assertNotIn("CPU||Load||Load", by_key)  # невидимый датчик не собирается
+
+    def test_gpu_key_watt_detection_and_volts_flag(self):
+        from power_stats import sensor_key, key_is_watts, is_watts, is_volts
+
+        cpu_power = _sensor("CPU", "Package", "Power", "W", 90.0, "cpu/0/package/power")
+        self.assertFalse(sensor_key(cpu_power).startswith("gpu:"))
+        self.assertTrue(key_is_watts(sensor_key(cpu_power)))
+        gpu_power = _sensor("GPU", "GPU Core", "Power", "W", 120.0, "gpu/0/core/power")
+        gpu_power["gpu_identifier"] = "gpu\\0\\pci#ven_1002&dev_744c"
+        self.assertTrue(sensor_key(gpu_power).startswith("gpu:"))
+        self.assertTrue(key_is_watts(sensor_key(gpu_power)))
+        self.assertFalse(key_is_watts("GPU||GPU Core||Voltage||gpu/0/core/voltage"))
+        self.assertTrue(is_watts(cpu_power))
+        self.assertTrue(is_volts(_sensor("CPU", "+3.3V", "Voltage", "V", 3.3, "nct6797/in0")))
+
+    def test_current_and_energy_sensor_types(self):
+        from power_stats import sensor_key, key_sensor_type, key_is_watts, key_is_current, key_unit
+
+        cpu_amps = _sensor("CPU", "CPU Package", "Current", "A", 12.5, "cpu/0/package/current")
+        key = sensor_key(cpu_amps)
+        self.assertEqual(key_sensor_type(key), "Current")
+        self.assertFalse(key_is_watts(key))
+        self.assertTrue(key_is_current(key))
+        self.assertEqual(key_unit(key), "А")
+        volt_key = "Motherboard||+12V||Voltage"
+        self.assertEqual(key_unit(volt_key), "В")
+        self.assertFalse(key_is_current(volt_key))
+        gpu_energy = _sensor("GPU", "GPU Total", "Energy", "mWh", 5000.0, "gpu/0/core/energy")
+        gpu_energy["gpu_identifier"] = "gpu\\0\\pci#ven_1002&dev_744c"
+        self.assertEqual(key_unit(sensor_key(gpu_energy)), "мВт·ч")
+        self.assertEqual(key_unit("Unknown||X||Factor||unknown||y"), "")
+
+    def test_current_sensor_stats_include_unit_fields(self):
+        import time
+
+        self.client.post("/api/power-stats/config", json={"sensors": {
+            "CPU||Package||Power": "Процессор · Мощность",
+            "CPU||Package||Current": "Процессор · Ток",
+        }})
+        now = time.time()
+        self.collector.sample([
+            _sensor("CPU", "Package", "Power", "W", 100.0, "cpu/0/package/power"),
+            _sensor("CPU", "Package", "Current", "A", 10.0, "cpu/0/package/current"),
+        ], now=now)
+        stats = self.client.get("/api/power-stats?period=day").get_json()
+        by_key = {item["key"]: item for item in stats["sensors"]}
+        self.assertIn("CPU||Package||Current", by_key)
+        self.assertTrue(by_key["CPU||Package||Current"]["is_current"])
+        self.assertFalse(by_key["CPU||Package||Current"]["is_watts"])
+        self.assertEqual(by_key["CPU||Package||Current"]["unit"], "А")
+        self.assertEqual(by_key["CPU||Package||Power"]["unit"], "Вт")
+        # Сумма ваттов остаётся только по датчикам мощности (Вт), без тока.
+        self.assertEqual(stats["total"]["avg"], 100.0)
+
+    def test_total_power_excludes_per_core_sensors(self):
+        import time
+        from power_stats import is_summary_power
+
+        # Пакетные датчики участвуют в сумме, ядерные — нет (иначе двойной счёт).
+        self.assertTrue(is_summary_power(_sensor("CPU", "Package", "Power", "W", 60.0, "cpu/0/package/power")))
+        self.assertTrue(is_summary_power(_sensor("GPU", "GPU Package", "Power", "W", 140.0, "gpu/0/core/power")))
+        self.assertFalse(is_summary_power(_sensor("CPU", "Core #1 (SMU)", "Power", "W", 7.5, "cpu/0/core0/power")))
+        self.assertFalse(is_summary_power(_sensor("CPU", "CCD 1", "Power", "W", 5.0, "cpu/0/ccd1/power")))
+        self.assertFalse(is_summary_power(_sensor("CPU", "+12V", "Voltage", "V", 12.0, "nct6797/in2")))
+
+        self.client.post("/api/power-stats/config", json={"sensors": {
+            "CPU||Package||Power": "Процессор · Мощность",
+            "CPU||Core #1 (SMU)||Power": "Процессор · Ядро 1",
+            "CPU||Core #2 (SMU)||Power": "Процессор · Ядро 2",
+            "GPU||GPU Package||Power": "Видеокарта · Мощность",
+        }})
+        now = time.time()
+        self.assertTrue(self.collector.sample([
+            _sensor("CPU", "Package", "Power", "W", 58.0, "cpu/0/package/power"),
+            _sensor("CPU", "Core #1 (SMU)", "Power", "W", 3.0, "cpu/0/core0/power"),
+            _sensor("CPU", "Core #2 (SMU)", "Power", "W", 4.0, "cpu/0/core1/power"),
+            _sensor("GPU", "GPU Package", "Power", "W", 141.0, "gpu/0/core/power"),
+        ], now=now))
+        stats = self.client.get("/api/power-stats?period=day").get_json()
+        # Сумма = Package + GPU Package = 199.0 Вт, без ядерных (+7 Вт лишний).
+        self.assertEqual(stats["total"]["avg"], 199.0)
+        self.assertEqual(len(stats["sensors"]), 4)
+
+    def test_total_falls_back_when_no_package_sensors(self):
+        import time
+
+        self.client.post("/api/power-stats/config", json={"sensors": {
+            "CPU||Core #1 (SMU)||Power": "Процессор · Ядро 1",
+        }})
+        now = time.time()
+        self.assertTrue(self.collector.sample(
+            [_sensor("CPU", "Core #1 (SMU)", "Power", "W", 3.0, "cpu/0/core0/power")], now=now))
+        stats = self.client.get("/api/power-stats?period=day").get_json()
+        self.assertEqual(stats["total"]["avg"], 3.0)
+
+    def test_voltage_total_aggregates_like_watts(self):
+        import time
+
+        # Вольты считаются по всем датчикам напряжения из карточки
+        # энергопотребления — аналогично суммарным ваттам.
+        self.client.post("/api/power-stats/config", json={"sensors": {
+            "Motherboard||+12V||Voltage": "Материнская плата · +12V",
+            "CPU||Core #1 VID||Voltage": "Процессор · Core #1 VID",
+            "CPU||Package||Power": "Процессор · Пакет",
+        }})
+        now = time.time()
+        self.assertTrue(self.collector.sample([
+            _sensor("Motherboard", "+12V", "Voltage", "V", 12.0, "mb/+12v"),
+            _sensor("CPU", "Core #1 VID", "Voltage", "V", 1.25, "cpu/vid1"),
+            _sensor("CPU", "Package", "Power", "W", 65.0, "cpu/0/package/power"),
+        ], now=now))
+        self.assertTrue(self.collector.sample([
+            _sensor("Motherboard", "+12V", "Voltage", "V", 12.2, "mb/+12v"),
+            _sensor("CPU", "Core #1 VID", "Voltage", "V", 1.25, "cpu/vid1"),
+            _sensor("CPU", "Package", "Power", "W", 65.0, "cpu/0/package/power"),
+        ], now=now + 10))
+        stats = self.client.get("/api/power-stats?period=day").get_json()
+        self.assertIsNotNone(stats["voltage_total"])
+        # Сумма вольтов: (12.0 + 1.25) = 13.25 и (12.2 + 1.25) = 13.45.
+        self.assertAlmostEqual(stats["voltage_total"]["avg"], 13.35)
+        self.assertAlmostEqual(stats["voltage_total"]["max"], 13.45)
+        self.assertAlmostEqual(stats["voltage_total"]["min"], 13.25)
+        self.assertEqual(stats["voltage_total"]["samples"], 2)
+        # Суммарные ватты при этом не задеты.
+        self.assertAlmostEqual(stats["total"]["avg"], 65.0)
+        # Служебный ключ вольтов не просачивается в список датчиков.
+        sensor_keys = {s["key"] for s in stats["sensors"]}
+        self.assertNotIn("__total_volts", sensor_keys)
+        self.assertNotIn("__total_watts", sensor_keys)
+
+    def test_voltage_total_absent_without_voltage_sensors(self):
+        import time
+
+        # Без датчиков напряжения вольтовый тотал отсутствует.
+        self.client.post("/api/power-stats/config", json={"sensors": {
+            "CPU||Package||Power": "Процессор · Пакет",
+        }})
+        now = time.time()
+        self.assertTrue(self.collector.sample(
+            [_sensor("CPU", "Package", "Power", "W", 45.0, "cpu/0/package/power")], now=now))
+        stats = self.client.get("/api/power-stats?period=day").get_json()
+        self.assertIsNone(stats["voltage_total"])
+        self.assertAlmostEqual(stats["total"]["avg"], 45.0)
+
+    def test_dashboard_html_collects_current_and_energy(self):
+        html = self.client.get("/dashboard").get_data(as_text=True)
+        self.assertIn('sensor.type === "Current" || sensor.unit === "A"', html)
+        self.assertIn('sensor.type === "Energy" || sensor.unit === "mWh"', html)
+        # Карточка суммирует только пакетные датчики мощности (без двойного счёта).
+        self.assertIn("summarySensors", html)
+
+    def test_reset_endpoint_clears_history(self):
+        import time
+
+        self.client.post("/api/power-stats/config", json={"sensors": {"CPU||Package||Power": "Процессор"}})
+        self.collector.sample([_sensor("CPU", "Package", "Power", "W", 100.0, "cpu/0/package/power")], now=time.time())
+        self.collector.flush()
+        reset = self.client.post("/api/power-stats/reset")
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(reset.get_json()["status"], "ok")
+        self.assertFalse(self.collector.get_stats("day")["has_data"])
+
+    def test_history_survives_restart_via_json_file(self):
+        import time
+
+        self.client.post("/api/power-stats/config", json={"sensors": {"CPU||Package||Power": "Процессор"}})
+        self.collector.sample([_sensor("CPU", "Package", "Power", "W", 100.0, "cpu/0/package/power")], now=time.time())
+        self.collector.flush()
+        from power_stats import PowerStatsCollector
+
+        restored = PowerStatsCollector()
+        self.assertTrue(restored.get_stats("day")["has_data"])
+        self.assertEqual(restored.get_stats("day")["total"]["avg"], 100.0)
+
+    def test_window_state_endpoint_roundtrip(self):
+        import routes
+
+        with patch.object(routes, "get_window_state", return_value={"width": 1400, "height": 900}), \
+                patch.object(routes, "save_window_state", return_value=True) as saved:
+            response = self.client.get("/api/window-state")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json(), {"width": 1400, "height": 900})
+            response = self.client.post("/api/window-state", json={"width": 1400, "height": 900})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json(), {"status": "ok"})
+            saved.assert_called_once_with(1400, 900, None, None, None)
+
+    def test_window_state_post_preserves_position_and_maximized(self):
+        # Фронтенд присылает только размер — позиция и развёрнутость
+        # должны сохраниться из текущего состояния, а не обнулиться.
+        import routes
+
+        current = {"width": 1400, "height": 900, "x": 50, "y": 60, "maximized": True}
+        with patch.object(routes, "get_window_state", return_value=dict(current)), \
+                patch.object(routes, "save_window_state", return_value=True) as saved:
+            response = self.client.post("/api/window-state", json={"width": 1500, "height": 950})
+            self.assertEqual(response.status_code, 200)
+            saved.assert_called_once_with(1500, 950, 50, 60, True)
+
+    def test_window_state_endpoint_rejects_invalid_size(self):
+        import routes
+
+        with patch.object(routes, "save_window_state", return_value=False):
+            response = self.client.post("/api/window-state", json={"width": 10, "height": 10})
+            self.assertEqual(response.status_code, 400)
+
+    def test_disabled_collection_stores_nothing(self):
+        self.client.post("/api/power-stats/config", json={
+            "enabled": False, "sensors": {"CPU||Package||Power": "Процессор"},
+        })
+        import time
+
+        self.assertFalse(self.collector.sample(
+            [_sensor("CPU", "Package", "Power", "W", 100.0, "cpu/0/package/power")], now=time.time(),
+        ))
+        self.assertFalse(self.collector.get_stats("day")["has_data"])

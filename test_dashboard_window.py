@@ -105,6 +105,126 @@ class DashboardWindowTests(unittest.TestCase):
         show_error.assert_called_once()
         open_browser.assert_called_once()
 
+    def test_saved_window_size_is_restored(self):
+        webview = FakeWebView()
+        with tempfile.TemporaryDirectory() as data_dir:
+            with patch.object(main.Config, "DB_FILE", os.path.join(data_dir, "history.db")):
+                with patch.object(main, "get_window_state", return_value={"width": 1500, "height": 950}):
+                    main._create_dashboard_window(webview, auto_open=True)
+
+        args, kwargs = webview.calls[0]
+        self.assertEqual(kwargs["width"], 1500)
+        self.assertEqual(kwargs["height"], 950)
+
+    def test_invalid_saved_window_size_falls_back_to_default(self):
+        webview = FakeWebView()
+        with tempfile.TemporaryDirectory() as data_dir:
+            with patch.object(main.Config, "DB_FILE", os.path.join(data_dir, "history.db")):
+                with patch.object(main, "get_window_state", return_value={"width": 5, "height": 3}):
+                    main._create_dashboard_window(webview, auto_open=True)
+
+        args, kwargs = webview.calls[0]
+        self.assertEqual(kwargs["width"], 1280)
+        self.assertEqual(kwargs["height"], 800)
+
+    def test_saved_window_position_is_restored(self):
+        webview = FakeWebView()
+        state = {"width": 1500, "height": 950, "x": 120, "y": 80}
+        with tempfile.TemporaryDirectory() as data_dir:
+            with patch.object(main.Config, "DB_FILE", os.path.join(data_dir, "history.db")):
+                with patch.object(main, "get_window_state", return_value=state):
+                    main._create_dashboard_window(webview, auto_open=True)
+
+        args, kwargs = webview.calls[0]
+        self.assertEqual(kwargs["x"], 120)
+        self.assertEqual(kwargs["y"], 80)
+        self.assertNotIn("maximized", kwargs)
+
+    def test_saved_negative_position_is_restored(self):
+        # Отрицательные координаты — окно на мониторе, расположенном слева.
+        webview = FakeWebView()
+        state = {"width": 1280, "height": 800, "x": -1920, "y": 0}
+        with tempfile.TemporaryDirectory() as data_dir:
+            with patch.object(main.Config, "DB_FILE", os.path.join(data_dir, "history.db")):
+                with patch.object(main, "get_window_state", return_value=state):
+                    main._create_dashboard_window(webview, auto_open=True)
+
+        args, kwargs = webview.calls[0]
+        self.assertEqual(kwargs["x"], -1920)
+        self.assertEqual(kwargs["y"], 0)
+
+    def test_saved_maximized_window_is_restored_maximized(self):
+        webview = FakeWebView()
+        state = {"width": 1500, "height": 950, "x": 0, "y": 0, "maximized": True}
+        with tempfile.TemporaryDirectory() as data_dir:
+            with patch.object(main.Config, "DB_FILE", os.path.join(data_dir, "history.db")):
+                with patch.object(main, "get_window_state", return_value=state):
+                    main._create_dashboard_window(webview, auto_open=True)
+
+        args, kwargs = webview.calls[0]
+        self.assertTrue(kwargs["maximized"])
+        # Развёрнутому окну позицию не передаём — оно занимает весь экран.
+        self.assertNotIn("x", kwargs)
+        self.assertNotIn("y", kwargs)
+
+    def test_invalid_saved_position_falls_back_to_default(self):
+        webview = FakeWebView()
+        state = {"width": 1500, "height": 950, "x": 999999, "y": None}
+        with tempfile.TemporaryDirectory() as data_dir:
+            with patch.object(main.Config, "DB_FILE", os.path.join(data_dir, "history.db")):
+                with patch.object(main, "get_window_state", return_value=state):
+                    main._create_dashboard_window(webview, auto_open=True)
+
+        args, kwargs = webview.calls[0]
+        self.assertNotIn("x", kwargs)
+        self.assertNotIn("y", kwargs)
+
+    def test_window_geometry_persist_saves_native_state(self):
+        # Проверка сохранения геометрии: окно без uid — функция возвращает None,
+        # а save_window_state при валидных данных вызывает storage.
+        with patch.object(main, "save_window_state", return_value=True) as saved:
+            class NativeWindow:
+                uid = "test-uid"
+
+            from webview.platforms import winforms
+
+            fake = type("FakeInst", (), {
+                "_scale": 1.0,
+                "Size": type("Size", (), {"Width": 1280, "Height": 800})(),
+                "Left": 100,
+                "Top": 50,
+                "WindowState": type("State", (), {"__int__": lambda self: 0})(),
+            })()
+            with patch.object(winforms.BrowserView, "instances", {NativeWindow.uid: fake}):
+                geometry = main._read_native_window_geometry(NativeWindow())
+                self.assertEqual(geometry, (1280, 800, 100, 50, False))
+                # Шаг сохранения пишет ровно прочитанную геометрию.
+                result = main._persist_window_geometry_once(NativeWindow(), None)
+                saved.assert_called_once_with(1280, 800, 100, 50, False)
+                self.assertEqual(result, (1280, 800, 100, 50, False))
+                # Повтор без изменений — без повторной записи.
+                saved.reset_mock()
+                self.assertEqual(main._persist_window_geometry_once(NativeWindow(), result), result)
+                saved.assert_not_called()
+
+    def test_window_geometry_persist_detects_maximized(self):
+        with patch.object(main, "save_window_state", return_value=True):
+            class NativeWindow:
+                uid = "test-uid-2"
+
+            from webview.platforms import winforms
+
+            fake = type("FakeInst", (), {
+                "_scale": 1.0,
+                "Size": type("Size", (), {"Width": 1920, "Height": 1080})(),
+                "Left": -15,
+                "Top": -15,
+                "WindowState": type("State", (), {"__int__": lambda self: 2})(),
+            })()
+            with patch.object(winforms.BrowserView, "instances", {NativeWindow.uid: fake}):
+                geometry = main._read_native_window_geometry(NativeWindow())
+                self.assertEqual(geometry, (1920, 1080, -15, -15, True))
+
     def test_open_mobile_uses_selected_lan_address(self):
         with patch.object(main, "get_local_ip", return_value="192.168.0.196"), patch.object(
             main.webbrowser, "open"

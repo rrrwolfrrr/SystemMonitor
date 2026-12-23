@@ -278,6 +278,7 @@ body.terminal-mode #addCustomBtn,
 body.terminal-mode #addFpsCardBtn,
 body.terminal-mode #snapBtn,
 body.terminal-mode #gridSizeSelect,
+body.terminal-mode #hideGridBtn,
 body.terminal-mode #alignGridBtn,
 body.terminal-mode #lockBtn,
 body.terminal-mode #resetLayoutBtn,
@@ -1164,6 +1165,7 @@ body.terminal-mode #smWindowLockBtn { display: none !important; }
 <option value="40">40 px</option>
 <option value="80">80 px</option>
 </select>
+<button id="hideGridBtn" type="button" title="Визуально скрыть или показать сетку (привязка к сетке остаётся активной)">👁 Сетка: вкл</button>
 <button id="alignGridBtn" type="button">⌗ К сетке</button>
 <button id="lockBtn" type="button">🔓 Блокировать</button>
 <button id="resetLayoutBtn" type="button">↺ Сброс макета</button>
@@ -1341,6 +1343,8 @@ body.terminal-mode #smWindowLockBtn { display: none !important; }
 <label><input type="checkbox" class="card-toggle" data-card="fans"> Вентиляторы</label>
 <label><input type="checkbox" class="card-toggle" data-card="motherboard"> Материнская плата</label>
 <label><input type="checkbox" class="card-toggle" data-card="system"> Система</label>
+<label><input type="checkbox" class="card-toggle" data-card="power"> Энергопотребление</label>
+<label><input type="checkbox" class="card-toggle" data-card="powerstats"> 📊 Статистика энергопотребления</label>
 <label><input type="checkbox" class="card-toggle" data-card="battery"> Батарея</label>
 <label><input type="checkbox" class="card-toggle" data-card="fps"> 🎮 FPS</label>
 <label><input type="checkbox" class="card-toggle" data-card="coffee"> ☕ Кнопка кофе</label>
@@ -1600,6 +1604,8 @@ smart: { title: "SMART накопителей", icon: "🩺" },
 fans: { title: "Вентиляторы", icon: "🌀" },
 motherboard: { title: "Материнская плата", icon: "🔌" },
 system: { title: "Система", icon: "⚙️" },
+power: { title: "Энергопотребление", icon: "⚡" },
+powerstats: { title: "Статистика энергопотребления", icon: "📊" },
 battery: { title: "Батарея", icon: "🔋" },
 fps: { title: "FPS", icon: "🎮" },
 other: { title: "Прочие датчики", icon: "🧩" },
@@ -1653,12 +1659,13 @@ var intervalSelect = document.getElementById("intervalSelect");
 var lockBtn = document.getElementById("lockBtn");
 var snapBtn = document.getElementById("snapBtn");
 var gridSizeSelect = document.getElementById("gridSizeSelect");
+var hideGridBtn = document.getElementById("hideGridBtn");
 var alignGridBtn = document.getElementById("alignGridBtn");
 var dashboardInitialized = false;
 function defaultState() {
 var cards = {};
 CARD_TYPES.forEach(function (type) { cards[type] = type !== "other" && type !== "fps"; });
-return { interval: 2000, dark: false, cards: cards, customCards: [], cardConfig: {}, terminalSensors: [], fpsPanelCollapsed: false, snap: { enabled: true, size: 20 } };
+return { interval: 2000, dark: false, cards: cards, customCards: [], cardConfig: {}, terminalSensors: [], fpsPanelCollapsed: false, snap: { enabled: true, size: 20, gridHidden: false } };
 }
 function loadDashboardTabs() {
 try {
@@ -1805,6 +1812,7 @@ return;
 if (!temperatureAlertSettings[source.id]) temperatureAlertSettings[source.id] = {};
 temperatureAlertSettings[source.id][kind] = value;
 saveTemperatureAlertSettings();
+Object.keys(renderedCardSignatures).forEach(function (key) { delete renderedCardSignatures[key]; });
 renderTemperatureAlertBanner();
 });
 var group = document.createElement("div");
@@ -1845,6 +1853,7 @@ if (!temperatureAlertSettings[source.id]) temperatureAlertSettings[source.id] = 
 if (!temperatureAlertSettings[source.id].disks) temperatureAlertSettings[source.id].disks = {};
 temperatureAlertSettings[source.id].disks[diskKey] = value;
 saveTemperatureAlertSettings();
+Object.keys(renderedCardSignatures).forEach(function (key) { delete renderedCardSignatures[key]; });
 renderTemperatureAlertBanner();
 });
 var group = document.createElement("div");
@@ -2101,6 +2110,7 @@ if (parsed.snap && typeof parsed.snap === "object") {
 if (typeof parsed.snap.enabled === "boolean") result.snap.enabled = parsed.snap.enabled;
 var sz = Number(parsed.snap.size);
 if (GRID_SIZES.includes(sz)) result.snap.size = sz;
+if (typeof parsed.snap.gridHidden === "boolean") result.snap.gridHidden = parsed.snap.gridHidden;
 }
 } catch (e) { console.error("Не удалось загрузить настройки:", e); }
 if (result.interval < 1000) result.interval = 1000;
@@ -2137,7 +2147,7 @@ function fmt(v, d, u) { if (v === null || v === undefined || v === "") return "�
 function fmtInt(v, u) { return fmt(v, 0, u); }
 function formatMB(v) { if (v === null || v === undefined || v === "") return "—"; var n = Number(v); if (!Number.isFinite(n)) return "—"; if (n >= 1024) return (n / 1024).toFixed(1) + " ГБ"; return Math.round(n) + " МБ"; }
 function formatUptime(s) { if (!isNumber(s) || s <= 0) return "—"; var d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60); var t = ""; if (d > 0) t += d + "д "; t += h + "ч " + m + "м"; return t; }
-function tempClass(v) { if (!isNumber(v)) return ""; if (v >= 85) return "danger"; if (v >= 70) return "warning"; return ""; }
+function tempClass(v, crit) { if (!isNumber(v)) return ""; if (crit === null) return ""; var c = isNumber(crit) ? crit : 85; if (v >= c) return "danger"; if (v >= c - 15) return "warning"; return ""; }
 function percentClass(v) { if (!isNumber(v)) return ""; if (v >= 90) return "danger"; if (v >= 70) return "warning"; return ""; }
 function line(l, v, c, sensorOrderKey) { var r = el("div", "line"); if (sensorOrderKey) r.dataset.sensorOrderKey = sensorOrderKey; r.appendChild(el("span", "label", l)); var val = el("span", "value", v); if (c) val.classList.add(c); r.appendChild(val); return r; }
 function progressBar(p, sensorOrderKey) { var w = el("div", "progress"), f = el("div", "fill"); if (sensorOrderKey) w.dataset.sensorOrderKey = sensorOrderKey; if (isNumber(p)) { var s = Math.max(0, Math.min(100, p)); f.style.width = s + "%"; if (p >= 90) f.classList.add("danger"); else if (p >= 70) f.classList.add("warning"); } else { f.style.width = "0%"; } w.appendChild(f); return w; }
@@ -2320,7 +2330,7 @@ function syncRenderedNode(current, next) { if (current.nodeType === Node.TEXT_NO
 function reconcileRenderedChildren(target, staging) { var current = Array.from(target.childNodes), next = Array.from(staging.childNodes); if (current.length !== next.length) { clearNode(target); next.forEach(function (node) { target.appendChild(node); }); return; } for (var i = 0; i < current.length; i++) { if (canSyncRenderedNode(current[i], next[i])) syncRenderedNode(current[i], next[i]); else target.replaceChild(next[i], current[i]); } }
 function renderCardIfChanged(id, data, renderer, targetContainer) { var body = document.getElementById("card-body-" + id); if (!body) return false; var card = body.closest(".card"); if (!card || card.hidden || card.style.display === "none") return false; var target = targetContainer || body, signature = JSON.stringify([data, normalizeCardConfig(id)]); if (renderedCardSignatures[id] === signature) return false; var staging = document.createElement(target.tagName.toLowerCase()); activeRenderBodyId = id; activeRenderBody = staging; try { renderer(staging); applyCardSensorOrder(id, staging); reconcileRenderedChildren(target, staging); renderedCardSignatures[id] = signature; } finally { activeRenderBodyId = null; activeRenderBody = null; } return true; }
 function addedSensorData(id) { return normalizeCardConfig(id).addedSensors.map(function (key) { return [key, otherIndex.get(key) || null]; }); }
-function normalizeCardConfig(id) { if (!state.cardConfig || typeof state.cardConfig !== "object") state.cardConfig = {}; if (!state.cardConfig[id] || typeof state.cardConfig[id] !== "object") state.cardConfig[id] = { hidden: [], labels: {}, addedSensors: [], sensorOrder: [], sourceId: "local" }; if (!Array.isArray(state.cardConfig[id].hidden)) state.cardConfig[id].hidden = []; if (!state.cardConfig[id].labels || typeof state.cardConfig[id].labels !== "object") state.cardConfig[id].labels = {}; if (!Array.isArray(state.cardConfig[id].addedSensors)) state.cardConfig[id].addedSensors = []; if (!Array.isArray(state.cardConfig[id].sensorOrder)) state.cardConfig[id].sensorOrder = []; if (!dataSources.some(function (source) { return source.id === state.cardConfig[id].sourceId; })) state.cardConfig[id].sourceId = "local"; return state.cardConfig[id]; }
+function normalizeCardConfig(id) { if (!state.cardConfig || typeof state.cardConfig !== "object") state.cardConfig = {}; if (!state.cardConfig[id] || typeof state.cardConfig[id] !== "object") state.cardConfig[id] = { hidden: [], labels: {}, addedSensors: [], sensorOrder: [], sourceId: "local" }; if (!Array.isArray(state.cardConfig[id].hidden)) state.cardConfig[id].hidden = []; if (!state.cardConfig[id].labels || typeof state.cardConfig[id].labels !== "object") state.cardConfig[id].labels = {}; if (!Array.isArray(state.cardConfig[id].addedSensors)) state.cardConfig[id].addedSensors = []; if (!Array.isArray(state.cardConfig[id].sensorOrder)) state.cardConfig[id].sensorOrder = []; if (!Array.isArray(state.cardConfig[id].powerShown)) state.cardConfig[id].powerShown = []; if (!Array.isArray(state.cardConfig[id].powerHidden)) state.cardConfig[id].powerHidden = []; if (!dataSources.some(function (source) { return source.id === state.cardConfig[id].sourceId; })) state.cardConfig[id].sourceId = "local"; return state.cardConfig[id]; }
 function isSensorHidden(id, k) { return normalizeCardConfig(id).hidden.includes(k); }
 function getSensorLabel(id, k, def) { var c = normalizeCardConfig(id).labels[k]; if (typeof c === "string" && c.trim()) return c.trim(); return def; }
 function setSensorHidden(id, k, h) { var c = normalizeCardConfig(id), i = c.hidden.indexOf(k); if (h && i === -1) c.hidden.push(k); if (!h && i !== -1) c.hidden.splice(i, 1); saveState(); }
@@ -2342,8 +2352,8 @@ return [];
 }
 function snapValue(v) { if (!state.snap.enabled) return Math.round(v); var s = Math.max(1, Number(state.snap.size) || 20); return Math.round(v / s) * s; }
 function alignValueToGrid(v) { var s = Math.max(1, Number(state.snap.size) || 20); return Math.round(v / s) * s; }
-function updateSnapUI() { if (snapBtn) snapBtn.textContent = state.snap.enabled ? "🧲 Snap: вкл" : "🧲 Snap: выкл"; if (gridSizeSelect) gridSizeSelect.value = String(state.snap.size); applyBoardGrid(); }
-function applyBoardGrid() { if (!board) return; if (state.snap.enabled) { board.style.backgroundImage = "linear-gradient(to right, var(--line) 1px, transparent 1px), linear-gradient(to bottom, var(--line) 1px, transparent 1px)"; board.style.backgroundSize = state.snap.size + "px " + state.snap.size + "px"; } else { board.style.backgroundImage = "none"; board.style.backgroundSize = "auto"; } }
+function updateSnapUI() { if (snapBtn) snapBtn.textContent = state.snap.enabled ? "🧲 Snap: вкл" : "🧲 Snap: выкл"; if (gridSizeSelect) gridSizeSelect.value = String(state.snap.size); if (hideGridBtn) hideGridBtn.textContent = state.snap.gridHidden ? "👁 Сетка: скрыта" : "👁 Сетка: вкл"; applyBoardGrid(); }
+function applyBoardGrid() { if (!board) return; if (state.snap.enabled && !state.snap.gridHidden) { var gridLine = "linear-gradient(to right, rgba(255,255,255,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.18) 1px, transparent 1px), linear-gradient(to right, rgba(0,0,0,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(0,0,0,0.18) 1px, transparent 1px)"; board.style.setProperty("background-image", gridLine, "important"); board.style.setProperty("background-size", state.snap.size + "px " + state.snap.size + "px", "important"); board.style.setProperty("background-repeat", "repeat", "important"); board.style.setProperty("background-attachment", "local", "important"); board.style.setProperty("background-origin", "padding-box", "important"); } else { board.style.removeProperty("background-image"); board.style.removeProperty("background-size"); board.style.removeProperty("background-repeat"); board.style.removeProperty("background-attachment"); board.style.removeProperty("background-origin"); } }
 function saveCurrentBoardLayout() {
 if (activeBoardView && activeBoardView.isActive() && typeof activeBoardView.saveLayout === "function") activeBoardView.saveLayout();
 else saveLayout();
@@ -2356,7 +2366,7 @@ if (item.classList.contains("card")) { item.style.width = alignValueToGrid(item.
 });
 adjustBoardHeight(); saveCurrentBoardLayout(); showToast("Элементы выровнены по сетке", "success");
 }
-function getDefaultPosition(i) { var c = i % 4, r = Math.floor(i / 4); return { left: 12 + c * 370, top: 12 + r * 285, width: 350, height: 250, z: i + 1 }; }
+function getDefaultPosition(i) { var s = Math.max(1, Number(state.snap && state.snap.size) || 20); var c = i % 4, r = Math.floor(i / 4); var w = Math.max(s, Math.round(350 / s) * s); var h = Math.max(s, Math.round(250 / s) * s); return { left: s + c * (w + s), top: s + r * (h + s), width: w, height: h, z: i + 1 }; }
 function createCardSettingsButton(id) { var b = el("button", "card-settings", "⚙️"); b.type = "button"; b.title = "Настройка датчиков"; b.addEventListener("click", function (e) { e.stopPropagation(); openCardSettings(id); }); return b; }
 function setCardPinState(card, pinned) {
 var key = card.dataset.layoutKey || card.dataset.type;
@@ -2460,6 +2470,26 @@ body.appendChild(inp);
 var lst = el("div", "other-list");
 lst.id = "otherList";
 body.appendChild(lst);
+} else if (type === "powerstats") {
+var periodSelect = document.createElement("select");
+periodSelect.id = "powerStatsPeriod";
+periodSelect.className = "other-type-filter";
+[{ value: "day", label: "1 день" }, { value: "week", label: "1 неделя" }, { value: "month", label: "1 месяц" }].forEach(function (p) { var opt = document.createElement("option"); opt.value = p.value; opt.textContent = p.label; periodSelect.appendChild(opt); });
+periodSelect.value = getPowerStatsPeriod();
+periodSelect.addEventListener("change", function () { setPowerStatsPeriod(periodSelect.value); });
+var refreshBtn = el("button", "card-pin", "🔄");
+refreshBtn.type = "button";
+refreshBtn.title = "Обновить статистику";
+refreshBtn.setAttribute("aria-label", "Обновить статистику");
+refreshBtn.addEventListener("click", function (event) { event.stopPropagation(); fetchPowerStats(true); });
+body.appendChild(periodSelect);
+body.appendChild(refreshBtn);
+var statsList = el("div", "other-list");
+statsList.id = "powerStatsList";
+body.appendChild(statsList);
+var statsStatus = el("div", "muted", "Ожидание статистики…");
+statsStatus.id = "powerStatsStatus";
+body.appendChild(statsStatus);
 }
 card.appendChild(header); card.appendChild(body);
 RESIZE_DIRS.forEach(function (d) { var h = el("div", "resize-handle " + d); h.dataset.dir = d; card.appendChild(h); });
@@ -2529,7 +2559,7 @@ return true;
 state.customCards.filter(function (card) { return card.autoGpu && customCardIsVisible(card); }).forEach(function (card) { board.appendChild(createCustomCard(card, idx)); idx++; });
 ["ram", "disks"].forEach(appendStandard);
 state.customCards.filter(function (card) { return card.autoSmart && customCardIsVisible(card); }).forEach(function (card) { board.appendChild(createCustomCard(card, idx)); idx++; });
-["network", "motherboard", "smart", "fans", "system", "battery", "fps", "other"].forEach(appendStandard);
+["network", "motherboard", "smart", "fans", "system", "power", "battery", "fps", "powerstats", "other"].forEach(appendStandard);
 state.customCards.filter(function (card) { return !card.autoGpu && !card.autoSmart; }).forEach(function (card) { board.appendChild(createCustomCard(card, idx)); idx++; });
 adjustBoardHeight(); applyBoardGrid();
 if (latestFpsStatus) renderFpsCard(latestFpsStatus);
@@ -2732,6 +2762,26 @@ if (document.fullscreenElement === fullscreenTarget) setFullscreenGeometry();
 });
 if (embeddedMode) {
 sizeWindowToEmbeddedViewport();
+/* SM_WINDOW_STATE_SYNC_V1: передаём размер нативного окна на сервер,
+чтобы после перезапуска окно открылось с прежним размером. */
+var smWindowSyncTimer = null;
+function smReportWindowSize() {
+var w = Math.round(window.innerWidth), h = Math.round(window.innerHeight);
+if (w < 700 || h < 450) return; // не отправляем аномальные значения при сбое layout
+try {
+fetch("/api/window-state", {
+method: "POST",
+headers: { "Content-Type": "application/json" },
+body: JSON.stringify({ width: w, height: h })
+}).catch(function () {});
+} catch (e) {}
+}
+window.addEventListener("resize", function () {
+if (document.fullscreenElement === fullscreenTarget) return;
+if (smWindowSyncTimer) clearTimeout(smWindowSyncTimer);
+smWindowSyncTimer = setTimeout(function () { smWindowSyncTimer = null; smReportWindowSize(); }, 800);
+});
+setTimeout(smReportWindowSize, 500);
 return;
 }
 var handles = win.querySelectorAll(".window-resize-handle");
@@ -2796,10 +2846,13 @@ var x = Math.max(bounds.left, Math.min(Number(sz.x) || bounds.left, bounds.right
 var y = Math.max(bounds.top, Math.min(Number(sz.y) || bounds.top, bounds.bottom - height));
 windowMaximized = false;
 setWindowRect(x, y, width, height);
+// ФИКС: не перезаписываем сохранённый размер, если его пришлось ужать
+// под слишком маленький viewport — временное маленькое окно не должно
+// безвозвратно затирать пользовательский размер.
+if (width >= Number(sz.w) - 1 && height >= Number(sz.h) - 1) { try { saveWindowRect(); } catch (e) {} }
 } else {
 maximizeWindow();
 }
-saveWindowRect();
 } catch (e) { try { maximizeWindow(); } catch (e2) {} }
 window.addEventListener("resize", function () {
 if (document.fullscreenElement === fullscreenTarget) return;
@@ -3063,6 +3116,7 @@ if (cardUsesSource("smart", sourceId)) renderCardIfChanged("smart", [d.smart, ad
 if (cardUsesSource("fans", sourceId)) renderCardIfChanged("fans", [d.fans, addedSensorData("fans")], function () { updateFans(d); renderAdditionalCardSensors("fans"); });
 if (cardUsesSource("motherboard", sourceId)) renderCardIfChanged("motherboard", [d.motherboard, addedSensorData("motherboard")], function () { updateMotherboard(d); renderAdditionalCardSensors("motherboard"); });
 if (cardUsesSource("system", sourceId)) renderCardIfChanged("system", [d.uptime_seconds, d.boot_time, window.location.hostname, addedSensorData("system")], function () { updateSystem(d); renderAdditionalCardSensors("system"); });
+if (cardUsesSource("power", sourceId)) { var powerSensors = collectPowerSensors(d); renderCardIfChanged("power", powerSensors.map(function (item) { return [item.key, item.value]; }), function () { updatePowerCard(d); }); }
 if (cardUsesSource("battery", sourceId)) updateBatteryCard(d);
 if (sourceId === "local") updateWithSources(d);
 if (cardUsesSource("other", sourceId)) renderOther();
@@ -3070,7 +3124,7 @@ updateCustomCards(sourceId);
 if (activeBoardView) activeBoardView.update(d, sourceId);
 }
 function updateCpu(d) { var b = getBody("cpu"); if (!b) return; clearNode(b); var c = d.cpu || {}, ld = c.load !== null && c.load !== undefined ? c.load : d.cpu_percent;
-if (!isSensorHidden("cpu", "temperature")) b.appendChild(line(getSensorLabel("cpu", "temperature", "Температура"), fmt(c.temperature, 1, "°C"), tempClass(c.temperature), "temperature"));
+if (!isSensorHidden("cpu", "temperature")) b.appendChild(line(getSensorLabel("cpu", "temperature", "Температура"), fmt(c.temperature, 1, "°C"), tempClass(c.temperature, temperatureThreshold(cardSourceId("cpu"), "cpu")), "temperature"));
 if (!isSensorHidden("cpu", "load")) { b.appendChild(line(getSensorLabel("cpu", "load", "Загрузка"), fmt(ld, 1, "%"), percentClass(ld), "load")); b.appendChild(progressBar(ld, "load")); }
 if (!isSensorHidden("cpu", "frequency")) b.appendChild(line(getSensorLabel("cpu", "frequency", "Частота (факт.)"), fmt(c.frequency !== null && c.frequency !== undefined ? c.frequency : d.cpu_freq_mhz, 0, "МГц"), null, "frequency"));
 if (!isSensorHidden("cpu", "frequency_effective")) b.appendChild(line(getSensorLabel("cpu", "frequency_effective", "Частота (эффект.)"), fmt(c.frequency_effective, 0, "МГц"), null, "frequency_effective"));
@@ -3079,8 +3133,8 @@ if (!isSensorHidden("cpu", "power")) b.appendChild(line(getSensorLabel("cpu", "p
 }
 function updateGpu(d) { var b = getBody("gpu"); if (!b) return; clearNode(b); var g = d.gpu || {};
 var gpuTemp = g.temperature, hotspotTemp = g.hotspot_temperature;
-if (!isSensorHidden("gpu", "temperature")) b.appendChild(line(getSensorLabel("gpu", "temperature", "Температура GPU"), fmt(gpuTemp, 1, "°C"), tempClass(gpuTemp), "temperature"));
-if (!isSensorHidden("gpu", "hotspot_temperature")) b.appendChild(line(getSensorLabel("gpu", "hotspot_temperature", "Температура Hotspot"), fmt(hotspotTemp, 1, "°C"), tempClass(hotspotTemp), "hotspot_temperature"));
+if (!isSensorHidden("gpu", "temperature")) b.appendChild(line(getSensorLabel("gpu", "temperature", "Температура GPU"), fmt(gpuTemp, 1, "°C"), tempClass(gpuTemp, temperatureThreshold(cardSourceId("gpu"), "gpu")), "temperature"));
+if (!isSensorHidden("gpu", "hotspot_temperature")) b.appendChild(line(getSensorLabel("gpu", "hotspot_temperature", "Температура Hotspot"), fmt(hotspotTemp, 1, "°C"), tempClass(hotspotTemp, temperatureThreshold(cardSourceId("gpu"), "gpu")), "hotspot_temperature"));
 if (!isSensorHidden("gpu", "temperature_difference_percent")) { var differencePercent = isNumber(gpuTemp) && isNumber(hotspotTemp) && gpuTemp !== 0 ? ((hotspotTemp - gpuTemp) / Math.abs(gpuTemp)) * 100 : null; b.appendChild(line(getSensorLabel("gpu", "temperature_difference_percent", "Разница температур"), fmt(differencePercent, 1, "%"), null, "temperature_difference_percent")); }
 if (!isSensorHidden("gpu", "load")) { b.appendChild(line(getSensorLabel("gpu", "load", "Загрузка"), fmt(g.load, 1, "%"), percentClass(g.load), "load")); b.appendChild(progressBar(g.load, "load")); }
 if (!isSensorHidden("gpu", "frequency")) b.appendChild(line(getSensorLabel("gpu", "frequency", "Частота"), fmt(g.frequency, 0, "МГц"), null, "frequency"));
@@ -3089,6 +3143,9 @@ if (!isSensorHidden("gpu", "power")) b.appendChild(line(getSensorLabel("gpu", "p
 if (!isSensorHidden("gpu", "memory")) b.appendChild(line(getSensorLabel("gpu", "memory", "Выделенная память"), formatMB(g.dedicated_memory_used_mb !== null && g.dedicated_memory_used_mb !== undefined ? g.dedicated_memory_used_mb : g.memory_used) + " / " + formatMB(g.dedicated_memory_total_mb !== null && g.dedicated_memory_total_mb !== undefined ? g.dedicated_memory_total_mb : g.memory_total), null, "memory"));
 if (!isSensorHidden("gpu", "shared_memory")) b.appendChild(line(getSensorLabel("gpu", "shared_memory", "Общая память"), formatMB(g.shared_memory_used_mb) + " / " + formatMB(g.shared_memory_total_mb), null, "shared_memory"));
 }
+function isMainPowerSensor(sensor) { var hwType = typeof sensor.hardware_type === "string" ? sensor.hardware_type : "", name = typeof sensor.name === "string" ? sensor.name : ""; if (/^cpu/i.test(hwType)) return /package/i.test(name); if (/^gpu/i.test(hwType)) return /package/i.test(name); if (/memory|ram/i.test(hwType)) return true; return false; } function collectPowerSensors(d) { var raw = d && Array.isArray(d.raw_sensors) ? d.raw_sensors : []; var seen = new Set(), list = []; raw.forEach(function (sensor) { if (!sensor || typeof sensor !== "object") return; if (sensor.valid === false) return; var isWatts = sensor.type === "Power" || sensor.unit === "W"; var isVolts = sensor.type === "Voltage" || sensor.unit === "V"; var isAmps = sensor.type === "Current" || sensor.unit === "A"; var isEnergy = sensor.type === "Energy" || sensor.unit === "mWh"; if (!isWatts && !isVolts && !isAmps && !isEnergy) return; var value = Number(sensor.value); if (!Number.isFinite(value) || value < 0) return; var key = sensorKey(sensor); if (seen.has(key)) return; seen.add(key); var label = typeof sensor.gpu_identifier === "string" && sensor.gpu_identifier ? sensorDeviceLabel(sensor) : (sensor.hardware || sensor.name || "—"); var name = sensor.name || (isWatts ? "Мощность" : isVolts ? "Напряжение" : isAmps ? "Ток" : "Энергия"); var unitText = isWatts ? "Вт" : isVolts ? "В" : isAmps ? "А" : "мВт·ч"; var decimals = isWatts ? 1 : isVolts ? 3 : isAmps ? 2 : 0; var hwType = typeof sensor.hardware_type === "string" ? sensor.hardware_type : ""; var category = /^cpu/i.test(hwType) ? "Процессор" : /^gpu/i.test(hwType) ? "Видеокарта" : /memory|ram/i.test(hwType) ? "Память" : /^superio|^motherboard|^embedded/i.test(hwType) ? "Материнская плата" : (sensor.hardware || "Другие устройства"); list.push({ key: key, label: label + " · " + name, value: value, watts: isWatts, unitText: unitText, decimals: decimals, rank: isWatts ? 0 : isAmps ? 1 : isVolts ? 2 : 3, category: category, main: isMainPowerSensor(sensor) }); }); list.sort(function (a, b) { if (a.rank !== b.rank) return a.rank - b.rank; var ma = /core\s*#?\s*(\d+)/i.exec(a.label || ""), mb = /core\s*#?\s*(\d+)/i.exec(b.label || ""); var ca = ma ? parseInt(ma[1], 10) : null, cb = mb ? parseInt(mb[1], 10) : null; if (ca !== null && cb !== null) return ca - cb; if (ca !== null) return 1; if (cb !== null) return -1; return b.value - a.value; }); return list; }
+function powerSensorShown(item) { var cfg = normalizeCardConfig("power"), shown = Array.isArray(cfg.powerShown) ? cfg.powerShown : [], hidden = Array.isArray(cfg.powerHidden) ? cfg.powerHidden : []; if (hidden.indexOf(item.key) !== -1) return false; if (shown.indexOf(item.key) !== -1) return true; return !!item.main; }
+function updatePowerCard(d) { var b = getBody("power"); if (!b) return; clearNode(b); var sensors = collectPowerSensors(d).filter(function (item) { return powerSensorShown(item); }); var wattsSensors = sensors.filter(function (item) { return item.watts; }); var voltSensors = sensors.filter(function (item) { return !item.watts; }); if (!sensors.length) { b.appendChild(el("div", "muted", "Нет видимых датчиков мощности, напряжения или тока. Включите их через ⚙️ в настройках карточки.")); return; } var summarySensors = wattsSensors.filter(function (item) { return item.main; }); var totalSensors = summarySensors.length ? summarySensors : wattsSensors; var total = 0; totalSensors.forEach(function (item) { total += item.value; }); var count = totalSensors.length; var noun = count === 1 ? "датчик" : count < 5 ? "датчика" : "датчиков"; b.appendChild(line("Суммарное потребление (" + count + " " + noun + ")", fmt(total, 1, "Вт"), null, "power_total")); if (summarySensors.length && summarySensors.length < wattsSensors.length) { b.appendChild(el("div", "muted", "В сумму входят только пакетные датчики мощности (Package, GPU Package): ядерные датчики уже учтены в них, поэтому двойного счёта нет. Все ваттовые датчики перечислены ниже.")); } wattsSensors.forEach(function (item) { b.appendChild(line(item.label, fmt(item.value, 1, "Вт"), null, item.key)); }); voltSensors.forEach(function (item) { b.appendChild(line(item.label, fmt(item.value, item.decimals, item.unitText), null, item.key)); }); }
 function updateRam(d) { var b = getBody("ram"); if (!b) return; clearNode(b); var u = d.ram_used_mb, t = d.ram_total_mb, p = d.ram_percent;
 if (!isSensorHidden("ram", "used")) b.appendChild(line(getSensorLabel("ram", "used", "Использовано"), formatMB(u), null, "used"));
 if (!isSensorHidden("ram", "total")) b.appendChild(line(getSensorLabel("ram", "total", "Всего"), formatMB(t), null, "total"));
@@ -3100,7 +3157,7 @@ if (!isSensorHidden("network", "sent")) b.appendChild(line(getSensorLabel("netwo
 }
 function updateDisks(d) { var b = getBody("disks"); if (!b) return; clearNode(b); var disks = Array.isArray(d.disks) ? d.disks : [], st = Array.isArray(d.storage) ? d.storage : [], vc = 0;
 disks.forEach(function (dk, i) { if (!dk || typeof dk !== "object") return; var k = "disk:" + i + ":" + (dk.mount || "диск"); if (isSensorHidden("disks", k)) return; var u = isNumber(dk.used_gb) ? dk.used_gb.toFixed(1) : "—", t = isNumber(dk.total_gb) ? dk.total_gb.toFixed(1) : "—", p = isNumber(dk.percent) ? dk.percent.toFixed(1) : "—"; b.appendChild(line(getSensorLabel("disks", k, dk.mount || ("Диск " + i)), u + " / " + t + " ГБ (" + p + "%)", percentClass(dk.percent), k)); b.appendChild(progressBar(dk.percent, k)); vc++; });
-var tt = false; st.forEach(function (s, i) { if (!s || typeof s !== "object") return; var k = "disktemp:" + i + ":" + (s.name || "накопитель"); if (isSensorHidden("disks", k)) return; if (!tt) { b.appendChild(el("div", "section-title", "Температура накопителей")); tt = true; } var diskLabel = getSensorLabel("disks", k, s.name || ("Накопитель " + i)); if (s.temp_sensor) diskLabel += " · " + s.temp_sensor; b.appendChild(line(diskLabel, fmt(s.temp, 1, "°C"), tempClass(s.temp), k)); vc++; });
+var tt = false; st.forEach(function (s, i) { if (!s || typeof s !== "object") return; var k = "disktemp:" + i + ":" + (s.name || "накопитель"); if (isSensorHidden("disks", k)) return; if (!tt) { b.appendChild(el("div", "section-title", "Температура накопителей")); tt = true; } var diskLabel = getSensorLabel("disks", k, s.name || ("Накопитель " + i)); if (s.temp_sensor) diskLabel += " · " + s.temp_sensor; b.appendChild(line(diskLabel, fmt(s.temp, 1, "°C"), tempClass(s.temp, diskTemperatureThreshold(cardSourceId("disks"), storageDiskAlertKey(s, i))), k)); vc++; });
 if (vc === 0) b.appendChild(line("Диски", "Нет данных"));
 }
 function updateSmart(d) {
@@ -3201,11 +3258,17 @@ return sensor && isNumber(sensor.value) &&
   (hardwareType === "battery" || /battery|батар/i.test(hardwareName));
 });
 if (Object.keys(battery).length === 0 && batterySensors.length === 0) {
+if (card.style.display !== "none") {
 card.style.display = "none";
+if (typeof smFlowEnabled !== "undefined" && smFlowEnabled) requestAnimationFrame(smFlowLayoutReflow);
+}
 delete renderedCardSignatures.battery;
 return;
 }
+if (card.style.display === "none") {
 card.style.display = "";
+if (typeof smFlowEnabled !== "undefined" && smFlowEnabled) requestAnimationFrame(smFlowLayoutReflow);
+}
 renderCardIfChanged("battery", [battery, batterySensors], function (body) {
 clearNode(body);
 var batteries = Array.isArray(battery.batteries) && battery.batteries.length
@@ -3285,8 +3348,8 @@ clearNode(body);
 if (!device) return;
 var gpu = data.gpu || {}, devices = Array.isArray(data.gpu_devices) ? data.gpu_devices : [], canUseAggregateMemory = devices.length === 1;
 function appendMetric(key, label, value, cls) { if (!isSensorHidden(def.id, key)) body.appendChild(line(getSensorLabel(def.id, key, label), value, cls, key)); }
-appendMetric("temperature", "Температура GPU", fmt(device.temperature, 1, "°C"), tempClass(device.temperature));
-appendMetric("hotspot_temperature", "Температура Hotspot", fmt(device.hotspot_temperature, 1, "°C"), tempClass(device.hotspot_temperature));
+appendMetric("temperature", "Температура GPU", fmt(device.temperature, 1, "°C"), tempClass(device.temperature, temperatureThreshold(cardSourceId(def.id), "gpu")));
+appendMetric("hotspot_temperature", "Температура Hotspot", fmt(device.hotspot_temperature, 1, "°C"), tempClass(device.hotspot_temperature, temperatureThreshold(cardSourceId(def.id), "gpu")));
 var temperatureDifference = isNumber(device.temperature) && isNumber(device.hotspot_temperature) && device.temperature !== 0 ? ((device.hotspot_temperature - device.temperature) / Math.abs(device.temperature)) * 100 : null;
 appendMetric("temperature_difference_percent", "Разница температур", fmt(temperatureDifference, 1, "%"));
 if (!isSensorHidden(def.id, "load")) { body.appendChild(line(getSensorLabel(def.id, "load", "Загрузка"), fmt(device.load, 1, "%"), percentClass(device.load), "load")); body.appendChild(progressBar(device.load, "load")); }
@@ -3529,7 +3592,7 @@ var inp = document.createElement("input"); inp.type = "text"; inp.className = "c
 inp.addEventListener("change", function () { setSensorLabel(id, item.key, inp.value); if (latestData) updateAll(latestData, cardSourceId(id)); });
 row.appendChild(lbl); row.appendChild(inp); return row; }
 function lstInsertByPointer(target, dragged, after) { if (target.parentNode !== dragged.parentNode) return; if (after) target.parentNode.insertBefore(dragged, target.nextSibling); else target.parentNode.insertBefore(dragged, target); }
-function renderCardSettingsList() { var lst = document.getElementById("cardSettingsList"); if (!lst || !currentCardSettingsId) return; clearNode(lst); var id = currentCardSettingsId, se = document.getElementById("cardSettingsSearch"), term = se ? se.value.trim().toLowerCase() : "", items = getCardSensorList(id), cfg = normalizeCardConfig(id), activeItems = [], availableItems = [], autoGpuCard = state.customCards.find(function (card) { return card.id === id && card.autoGpu; }), sensors = selectableSensorEntries(latestData), standard = STANDARD_SENSOR_CARD_IDS.includes(id) || !!autoGpuCard; if (autoGpuCard) sensors = sensors.filter(function (entry) { return entry.sensor && entry.sensor.gpu_identifier === autoGpuCard.gpuDeviceId; });
+function renderCardSettingsList() { var lst = document.getElementById("cardSettingsList"); if (!lst || !currentCardSettingsId) return; clearNode(lst); if (currentCardSettingsId === "power") { renderPowerVisibilityList(lst); return; } if (currentCardSettingsId === "powerstats") { renderPowerStatsSettingsList(lst); return; } var id = currentCardSettingsId, se = document.getElementById("cardSettingsSearch"), term = se ? se.value.trim().toLowerCase() : "", items = getCardSensorList(id), cfg = normalizeCardConfig(id), activeItems = [], availableItems = [], autoGpuCard = state.customCards.find(function (card) { return card.id === id && card.autoGpu; }), sensors = selectableSensorEntries(latestData), standard = STANDARD_SENSOR_CARD_IDS.includes(id) || !!autoGpuCard; if (autoGpuCard) sensors = sensors.filter(function (entry) { return entry.sensor && entry.sensor.gpu_identifier === autoGpuCard.gpuDeviceId; });
 items.forEach(function (item) { if (item && typeof item === "object") activeItems.push(item); });
 if (standard) { var knownSensorKeys = new Set(); sensors.forEach(function (entry) { var sensor = entry.sensor, key = entry.key, label = (sensor.gpu_identifier ? sensorDeviceLabel(sensor) : (sensor.hardware || "—")) + " · " + (sensor.name || "—") + " [" + (sensor.type || "—") + "]"; if (knownSensorKeys.has(key)) return; knownSensorKeys.add(key); if (activeItems.some(function (item) { return item.key === key; })) return; var item = { key: key, defaultLabel: label }; if (cfg.addedSensors.includes(key)) activeItems.push(item); else availableItems.push(item); }); cfg.addedSensors.forEach(function (key) { if (!knownSensorKeys.has(key) && !activeItems.some(function (item) { return item.key === key; })) activeItems.push({ key: key, defaultLabel: defaultLabelForSensorKey(key) }); }); }
 var typeFilter = document.getElementById("cardSettingsTypeFilter"), selectedType = typeFilter ? typeFilter.value : "", deviceFilter = document.getElementById("cardDeviceFilter"), selectedDevice = deviceFilter ? deviceFilter.value : "";
@@ -3541,6 +3604,15 @@ if (standard) { lst.appendChild(el("div", "section-title", "Добавить д�
 availableItems.forEach(function (item) { var text = (item.defaultLabel + " " + item.key).toLowerCase(); if (!term || text.indexOf(term) !== -1) lst.appendChild(createCardSensorSettingRow(id, item, true, false)); });
 if (!lst.querySelector(".sensor-setting")) lst.appendChild(el("div", "muted", term ? "Ничего не найдено." : "Нет датчиков для настройки."));
 }
+function renderPowerVisibilityList(lst) { clearNode(lst); var cfg = normalizeCardConfig("power"), shown = Array.isArray(cfg.powerShown) ? cfg.powerShown : [], hidden = Array.isArray(cfg.powerHidden) ? cfg.powerHidden : []; var se = document.getElementById("cardSettingsSearch"), term = se ? se.value.trim().toLowerCase() : ""; var sensors = collectPowerSensors(latestData); if (!sensors.length) { lst.appendChild(el("div", "muted", "Нет данных о датчиках мощности, напряжения или тока.")); return; } lst.appendChild(el("div", "section-title", "По умолчанию видны только общий пакет CPU и GPU. Включите остальные датчики мощности, напряжения и тока галочкой. Суммарное потребление (Вт) считается по пакетным датчикам мощности (Package, GPU Package), чтобы не задваивать ядерные; все датчики отображаются отдельными строками со своими единицами.")); var catPriority = ["Процессор", "Видеокарта", "Память", "Материнская плата"]; var groups = [], map = {}; sensors.forEach(function (item) { var cat = item.category || "Другие устройства"; if (!map[cat]) { map[cat] = []; groups.push(cat); } map[cat].push(item); }); groups.sort(function (a, b) { var ia = catPriority.indexOf(a), ib = catPriority.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); }); groups.forEach(function (cat) { var rows = map[cat].filter(function (item) { var text = (item.label + " " + item.key).toLowerCase(); return !term || text.indexOf(term) !== -1; }); if (!rows.length) return; lst.appendChild(el("div", "section-title", cat)); rows.forEach(function (item) { var row = el("div", "sensor-setting"); row.dataset.sensorKey = item.key; var lbl = document.createElement("label"); lbl.className = "sensor-setting-check"; var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = powerSensorShown(item); cb.addEventListener("change", function () { var hIndex = hidden.indexOf(item.key), sIndex = shown.indexOf(item.key); if (cb.checked) { if (hIndex !== -1) hidden.splice(hIndex, 1); if (sIndex === -1) shown.push(item.key); } else { if (hIndex === -1) hidden.push(item.key); if (sIndex !== -1) shown.splice(sIndex, 1); } saveState(); if (latestData) updateAll(latestData, cardSourceId("power")); var keepScroll = lst.scrollTop; renderPowerVisibilityList(lst); lst.scrollTop = keepScroll; }); lbl.appendChild(cb); lbl.appendChild(el("span", "", item.label)); row.appendChild(lbl); lst.appendChild(row); }); }); if (!lst.querySelector(".sensor-setting")) lst.appendChild(el("div", "muted", term ? "Ничего не найдено." : "Нет датчиков для настройки.")); }
+var POWER_STATS_PERIOD_KEY = "systemMonitorPowerStatsPeriod.v1"; var lastPowerStatsPayload = null; var lastPowerStatsSyncSig = null; var powerStatsTimer = null;
+function getPowerStatsPeriod() { try { var v = localStorage.getItem(POWER_STATS_PERIOD_KEY); return ["day", "week", "month"].indexOf(v) !== -1 ? v : "day"; } catch (e) { return "day"; } }
+function setPowerStatsPeriod(p) { try { localStorage.setItem(POWER_STATS_PERIOD_KEY, String(p)); } catch (e) {} fetchPowerStats(true); }
+function fetchPowerStats(force) { var body = document.getElementById("card-body-powerstats"); if (!body) return; var select = document.getElementById("powerStatsPeriod"); var period = select ? select.value : getPowerStatsPeriod(); if (["day", "week", "month"].indexOf(period) === -1) { period = getPowerStatsPeriod(); if (select) select.value = period; } var statusEl = document.getElementById("powerStatsStatus"); var list = document.getElementById("powerStatsList"); fetch("/api/power-stats?period=" + encodeURIComponent(period)).then(function (r) { return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; }); }).then(function (res) { if (!res.ok) { lastPowerStatsPayload = null; if (statusEl) { clearNode(statusEl); statusEl.textContent = res.status === 503 ? "Сборщик статистики недоступен." : "Не удалось получить статистику (" + res.status + ")."; } return; } lastPowerStatsPayload = res.data; renderPowerStatsCard(res.data, list, statusEl); }).catch(function (e) { if (statusEl) { clearNode(statusEl); statusEl.textContent = "Ошибка запроса статистики: " + e.message; } }); }
+function renderPowerStatsCard(stats, target, statusEl) { if (!target) return; clearNode(target); var periodName = stats.period === "week" ? "неделю" : stats.period === "month" ? "месяц" : "день"; if (stats.enabled === false) { target.appendChild(el("div", "muted", "Сбор статистики выключен. Включить можно в настройках карточки (⚙️).")); } if (stats.has_data && stats.total && isNumber(stats.total.avg)) { target.appendChild(line("Суммарно", fmt(stats.total.avg, 1, "Вт") + " · макс. " + fmt(stats.total.max, 1, "Вт") + " · мин. " + fmt(stats.total.min, 1, "Вт"))); } if (stats.has_data && stats.voltage_total && isNumber(stats.voltage_total.avg)) { target.appendChild(line("Суммарно (вольты)", fmt(stats.voltage_total.avg, 2, "В") + " · макс. " + fmt(stats.voltage_total.max, 2, "В") + " · мин. " + fmt(stats.voltage_total.min, 2, "В"))); } var watts = (stats.sensors || []).filter(function (s) { return s.is_watts; }); var others = (stats.sensors || []).filter(function (s) { return !s.is_watts; }); if (watts.length) { target.appendChild(el("div", "section-title", "Датчики мощности (" + periodName + ")")); watts.forEach(function (s) { target.appendChild(line(s.label || s.key, fmt(s.avg, 1, "Вт") + " · ↑" + fmt(s.max, 1, "Вт") + " · ↓" + fmt(s.min, 1, "Вт"))); }); } if (others.length) { var unitFor = function (s) { return typeof s.unit === "string" && s.unit ? s.unit : "В"; }; var decFor = function (s) { return s.unit === "А" || s.unit === "Вт" ? 2 : 0; }; target.appendChild(el("div", "section-title", "Напряжение, ток, энергия")); others.forEach(function (s) { var u = unitFor(s); var d = decFor(s); target.appendChild(line(s.label || s.key, fmt(s.avg, d, u) + " · ↑" + fmt(s.max, d, u) + " · ↓" + fmt(s.min, d, u))); }); } if (!stats.has_data) { target.appendChild(el("div", "muted", "Нет данных за выбранный период.")); } var note = "Автообновление каждые 15 с · сбор раз в " + fmt(stats.interval, 0, "с"); if (statusEl) { clearNode(statusEl); statusEl.textContent = stats.has_data && stats.total ? "Замеров: " + (stats.total.samples || 0) + " · " + note : note; } }
+function syncPowerStatsSensorConfig() { if (!latestData) return; var sensors = collectPowerSensors(latestData).filter(function (item) { return powerSensorShown(item); }); var map = {}; sensors.forEach(function (item) { map[item.key] = item.label; }); var sig = JSON.stringify(Object.keys(map).sort()); if (sig === lastPowerStatsSyncSig) return; lastPowerStatsSyncSig = sig; var payload = { sensors: map }; if (lastPowerStatsPayload && typeof lastPowerStatsPayload.enabled === "boolean") payload.enabled = lastPowerStatsPayload.enabled; fetch("/api/power-stats/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) }).then(function (r) { return r.json(); }).then(function (cfg) { if (cfg && typeof cfg.enabled === "boolean" && lastPowerStatsPayload) lastPowerStatsPayload.enabled = cfg.enabled; }).catch(function (e) { console.error("Не удалось синхронизировать датчики статистики:", e); }); }
+function renderPowerStatsSettingsList(lst) { clearNode(lst); var stats = lastPowerStatsPayload || {}; var row = el("div", "sensor-setting"); var lbl = document.createElement("label"); lbl.className = "sensor-setting-check"; var cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = stats.enabled !== false; cb.addEventListener("change", function () { fetch("/api/power-stats/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: cb.checked }) }).then(function (r) { return r.json(); }).then(function (cfg) { if (cfg && typeof cfg.enabled === "boolean") { if (lastPowerStatsPayload) lastPowerStatsPayload.enabled = cfg.enabled; renderCardSettingsList(); fetchPowerStats(true); } }).catch(function (e) { console.error("Не удалось переключить сбор статистики:", e); }); }); lbl.appendChild(cb); lbl.appendChild(el("span", "", "Собирать статистику")); row.appendChild(lbl); lst.appendChild(row); lst.appendChild(el("div", "section-title", "Список датчиков синхронизируется с карточкой «Энергопотребление»: нужные датчики мощности и напряжения включаются там через ⚙️. Сумма ватт считается по видимым датчикам мощности, напряжения показываются отдельными строками.")); var resetBtn = el("button", "card-pin", "🗑 Сбросить историю"); resetBtn.type = "button"; resetBtn.addEventListener("click", function () { fetch("/api/power-stats/reset", { method: "POST" }).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then(function () { lastPowerStatsPayload = null; fetchPowerStats(true); renderCardSettingsList(); showToast("История статистики очищена", "success"); }).catch(function (e) { showToast("Не удалось сбросить историю: " + e.message, "error"); }); }); lst.appendChild(resetBtn); }
+function startPowerStatsPolling() { if (powerStatsTimer) return; fetchPowerStats(true); powerStatsTimer = setInterval(function () { if (state && state.cards && state.cards.powerstats === false) return; syncPowerStatsSensorConfig(); fetchPowerStats(); }, 15000); }
 function resetCurrentCardSettings() { if (!currentCardSettingsId) return; resetCardConfig(currentCardSettingsId); var sourceSelect = document.getElementById("cardSourceSelect"); if (sourceSelect) sourceSelect.value = "local"; latestData = sourceData.local || null; if (latestData) { buildOtherIndex(latestData, "local"); renderCachedSources(); } renderCardSettingsList(); showToast("Настройки карточки сброшены", "success"); }
 var PRESETS_STORAGE_KEY = "systemMonitorDashboardPresets.v1";
 var THEMES_STORAGE_KEY = "systemMonitorThemes.v1";
@@ -3738,7 +3810,7 @@ function generatePresetId() { return "preset-" + Date.now().toString(36) + "-" +
 function sanitizePresetFilename(n) { return String(n || "preset").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60); }
 function loadPresets() { try { var r = localStorage.getItem(PRESETS_STORAGE_KEY); if (!r) return {}; var p = JSON.parse(r); return (p && typeof p === "object") ? p : {}; } catch (e) { return {}; } }
 function savePresets(p) { try { localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(p)); } catch (e) {} }
-function normalizePresetStateBase(raw) { var r = defaultState(); if (!raw || typeof raw !== "object") return r; var ai = [1000, 2000, 5000, 10000, 30000, 60000], iv = Number(raw.interval); if (ai.includes(iv)) r.interval = iv; if (typeof raw.dark === "boolean") r.dark = raw.dark; if (raw.cards && typeof raw.cards === "object") CARD_TYPES.forEach(function (t) { if (typeof raw.cards[t] === "boolean") r.cards[t] = raw.cards[t]; }); if (Array.isArray(raw.customCards)) r.customCards = raw.customCards.filter(function (c) { return c && typeof c.id === "string" && /^[A-Za-z0-9_-]+$/.test(c.id) && typeof c.name === "string" && Array.isArray(c.sensors); }).map(function (c) { return { id: c.id, name: String(c.name).slice(0, 80), sensors: c.sensors.filter(function (k) { return typeof k === "string"; }) }; }); if (raw.cardConfig && typeof raw.cardConfig === "object") { var cfg = {}; Object.keys(raw.cardConfig).forEach(function (cid) { var item = raw.cardConfig[cid]; if (!item || typeof item !== "object") return; var h = Array.isArray(item.hidden) ? item.hidden.filter(function (k) { return typeof k === "string"; }) : [], l = {}, a = Array.isArray(item.addedSensors) ? item.addedSensors.filter(function (k) { return typeof k === "string"; }) : [], o = Array.isArray(item.sensorOrder) ? item.sensorOrder.filter(function (k) { return typeof k === "string"; }) : []; if (item.labels && typeof item.labels === "object") Object.keys(item.labels).forEach(function (k) { var v = item.labels[k]; if (typeof k === "string" && typeof v === "string" && v.trim()) l[k] = v.trim().slice(0, 120); }); cfg[cid] = { hidden: h, labels: l, addedSensors: a, sensorOrder: o }; }); r.cardConfig = cfg; } if (raw.snap && typeof raw.snap === "object") { if (typeof raw.snap.enabled === "boolean") r.snap.enabled = raw.snap.enabled; var sz = Number(raw.snap.size); if (GRID_SIZES.includes(sz)) r.snap.size = sz; } return r; }
+function normalizePresetStateBase(raw) { var r = defaultState(); if (!raw || typeof raw !== "object") return r; var ai = [1000, 2000, 5000, 10000, 30000, 60000], iv = Number(raw.interval); if (ai.includes(iv)) r.interval = iv; if (typeof raw.dark === "boolean") r.dark = raw.dark; if (raw.cards && typeof raw.cards === "object") CARD_TYPES.forEach(function (t) { if (typeof raw.cards[t] === "boolean") r.cards[t] = raw.cards[t]; }); if (Array.isArray(raw.customCards)) r.customCards = raw.customCards.filter(function (c) { return c && typeof c.id === "string" && /^[A-Za-z0-9_-]+$/.test(c.id) && typeof c.name === "string" && Array.isArray(c.sensors); }).map(function (c) { return { id: c.id, name: String(c.name).slice(0, 80), sensors: c.sensors.filter(function (k) { return typeof k === "string"; }) }; }); if (raw.cardConfig && typeof raw.cardConfig === "object") { var cfg = {}; Object.keys(raw.cardConfig).forEach(function (cid) { var item = raw.cardConfig[cid]; if (!item || typeof item !== "object") return; var h = Array.isArray(item.hidden) ? item.hidden.filter(function (k) { return typeof k === "string"; }) : [], l = {}, a = Array.isArray(item.addedSensors) ? item.addedSensors.filter(function (k) { return typeof k === "string"; }) : [], o = Array.isArray(item.sensorOrder) ? item.sensorOrder.filter(function (k) { return typeof k === "string"; }) : [], ps = Array.isArray(item.powerShown) ? item.powerShown.filter(function (k) { return typeof k === "string"; }) : [], ph = Array.isArray(item.powerHidden) ? item.powerHidden.filter(function (k) { return typeof k === "string"; }) : []; if (item.labels && typeof item.labels === "object") Object.keys(item.labels).forEach(function (k) { var v = item.labels[k]; if (typeof k === "string" && typeof v === "string" && v.trim()) l[k] = v.trim().slice(0, 120); }); cfg[cid] = { hidden: h, labels: l, addedSensors: a, sensorOrder: o, powerShown: ps, powerHidden: ph }; }); r.cardConfig = cfg; } if (raw.snap && typeof raw.snap === "object") { if (typeof raw.snap.enabled === "boolean") r.snap.enabled = raw.snap.enabled; var sz = Number(raw.snap.size); if (GRID_SIZES.includes(sz)) r.snap.size = sz; if (typeof raw.snap.gridHidden === "boolean") r.snap.gridHidden = raw.snap.gridHidden; } return r; }
 function normalizePresetState(raw) {
 var result = normalizePresetStateBase(raw);
 if (raw && Array.isArray(raw.customCards)) result.customCards.forEach(function (card) { var saved = raw.customCards.find(function (item) { return item && item.id === card.id; }); if (!saved) return; card.autoGpu = saved.autoGpu === true; card.gpuDeviceId = typeof saved.gpuDeviceId === "string" ? saved.gpuDeviceId : null; card.autoSmart = saved.autoSmart === true; card.smartDeviceKey = typeof saved.smartDeviceKey === "string" ? saved.smartDeviceKey : null; });
@@ -4033,6 +4105,7 @@ lockBtn.addEventListener("click", toggleLock);
 document.getElementById("resetLayoutBtn").addEventListener("click", function () { resetLayout(); });
 snapBtn.addEventListener("click", function () { state.snap.enabled = !state.snap.enabled; saveState(); updateSnapUI(); showToast(state.snap.enabled ? "Snap включён" : "Snap выключен", "info"); });
 gridSizeSelect.addEventListener("change", function () { var sz = Number(this.value); if (GRID_SIZES.includes(sz)) { state.snap.size = sz; saveState(); updateSnapUI(); } });
+if (hideGridBtn) hideGridBtn.addEventListener("click", function () { state.snap.gridHidden = !state.snap.gridHidden; saveState(); updateSnapUI(); showToast(state.snap.gridHidden ? "Сетка скрыта (привязка к сетке активна)" : "Сетка показана", "info"); });
 alignGridBtn.addEventListener("click", alignAllToGrid);
 document.getElementById("themeBtn").addEventListener("click", function () { state.dark = !state.dark; saveState(); applyTheme(); syncSettings(); });
 document.getElementById("csvBtn").addEventListener("click", function () { downloadCsv("/export/csv", this, "Формируем CSV со свежим снимком показателей…", "Текущий снимок показателей скачан.", "system_stats.csv"); });
@@ -4086,9 +4159,48 @@ if (pfi) pfi.addEventListener("change", function () { var f = this.files && this
 if (pcb) pcb.addEventListener("click", closePresetsPanel);
 if (po) po.addEventListener("click", closePresetsPanel);
 document.getElementById("themesBtn").addEventListener("click", openThemesPanel);
-document.getElementById("importThemeBtn").addEventListener("click", function () { document.getElementById("themeFileInput").click(); });
+/* В окне WebView2 клик по скрытому <input type="file"> диалог не открывает
+   (ограничение pywebview). Если доступно нативное API приложения
+   (window.pywebview.api), импорт тем идёт через него: Python открывает
+   системный диалог и передаёт содержимое файлов обратно в JavaScript.
+   В обычном браузере моста нет — работает стандартный input. */
+function hasNativeThemePicker() {
+  try {
+    return !!(window.pywebview && window.pywebview.api && typeof window.pywebview.api.pickThemeFile === "function");
+  } catch (e) { return false; }
+}
+function nativeThemePickResultToFiles(result) {
+  if (!result || !Array.isArray(result.files)) return [];
+  return result.files.filter(function (f) { return f && typeof f.name === "string" && typeof f.content === "string"; })
+    .map(function (f) { return new File([f.content], f.name); });
+}
+function nativeThemePickerError(e) {
+  console.error("Ошибка импорта темы через мост приложения:", e);
+  if (typeof showToast === "function") showToast("Не удалось импортировать тему", "error");
+}
+document.getElementById("importThemeBtn").addEventListener("click", function () {
+  if (hasNativeThemePicker()) {
+    window.pywebview.api.pickThemeFile(["css", "js", "json"]).then(function (result) {
+      var files = nativeThemePickResultToFiles(result);
+      if (!files.length) return;
+      if (/\.(css|js)$/i.test(files[0].name)) importCssThemeFiles(files);
+      else importThemesFromFile(files[0]);
+    }).catch(nativeThemePickerError);
+    return;
+  }
+  document.getElementById("themeFileInput").click();
+});
 document.getElementById("themeFileInput").addEventListener("change", function () { var f = this.files && this.files[0]; if (f) { if (/\.(css|js)$/i.test(f.name)) importCssThemeFiles([f]); else importThemesFromFile(f); } this.value = ""; });
-document.getElementById("importThemeFolderBtn").addEventListener("click", function () { document.getElementById("themeFolderInput").click(); });
+document.getElementById("importThemeFolderBtn").addEventListener("click", function () {
+  if (hasNativeThemePicker()) {
+    window.pywebview.api.pickThemeFolder().then(function (result) {
+      var files = nativeThemePickResultToFiles(result);
+      if (files.length) importCssThemeFiles(files);
+    }).catch(nativeThemePickerError);
+    return;
+  }
+  document.getElementById("themeFolderInput").click();
+});
 document.getElementById("themeFolderInput").addEventListener("change", function () { if (this.files && this.files.length) importCssThemeFiles(this.files); this.value = ""; });
 document.getElementById("projectThemeFileSelect").addEventListener("change", function () { document.getElementById("importProjectThemeBtn").disabled = !this.value; });
 document.getElementById("importProjectThemeBtn").addEventListener("click", importSelectedProjectTheme);
@@ -4118,7 +4230,16 @@ if (ter) ter.addEventListener("click", themeEditorRedo);
 document.addEventListener("keydown", function (e) { var panel = document.getElementById("themeEditorPanel"); if (!panel || panel.classList.contains("hidden")) return; if (e.target.closest("input, textarea, select")) return; var k = e.key.toLowerCase(); if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === "z") { e.preventDefault(); themeEditorUndo(); } else if ((e.ctrlKey || e.metaKey) && (k === "y" || (e.shiftKey && k === "z"))) { e.preventDefault(); themeEditorRedo(); } });
 var etpb = document.getElementById("exportThemesPresetsBtn"), itpb = document.getElementById("importThemesPresetsBtn"), tpfi = document.getElementById("themesPresetsFileInput");
 if (etpb) etpb.addEventListener("click", exportThemesAndPresets);
-if (itpb) itpb.addEventListener("click", function () { if (tpfi) tpfi.click(); });
+if (itpb) itpb.addEventListener("click", function () {
+  if (hasNativeThemePicker()) {
+    window.pywebview.api.pickThemeFile(["json"]).then(function (result) {
+      var files = nativeThemePickResultToFiles(result);
+      if (files.length) importThemesAndPresetsFromFile(files[0]);
+    }).catch(nativeThemePickerError);
+    return;
+  }
+  if (tpfi) tpfi.click();
+});
 if (tpfi) tpfi.addEventListener("change", function () { var f = this.files && this.files[0]; if (f) importThemesAndPresetsFromFile(f); this.value = ""; });
 window.addEventListener("resize", adjustBoardHeight);
 }
@@ -4152,13 +4273,20 @@ function smFlowLayoutReflow() {
   var cards = Array.prototype.slice.call(board.querySelectorAll(".card"));
   smFlowLastWidth = board.clientWidth;
   if (!cards.length) return;
-  var gap = 12;
+  var gridS = Math.max(1, Number(state.snap && state.snap.size) || 20);
+  var gridOn = !!(state.snap && state.snap.enabled);
+  function snapPx(v) { return gridOn ? Math.max(gridS, Math.round(v / gridS) * gridS) : Math.round(v); }
+  var gap = gridOn ? gridS : 12;
   var occupied = [];
   function getKey(card) { return card.dataset.layoutKey || card.dataset.type; }
+  function isHidden(card) {
+    if (card.hidden || card.style.display === "none") return true;
+    try { return getComputedStyle(card).display === "none"; } catch (e) { return false; }
+  }
   function dimensions(card, stored) {
     return {
-      width: Math.min(avail, Math.max(Math.min(100, avail), Number(stored.width) || card.offsetWidth || 350)),
-      height: Math.max(80, Number(stored.height) || card.offsetHeight || 220)
+      width: Math.min(avail, snapPx(Math.max(Math.min(100, avail), card.offsetWidth || Number(stored.width) || 350))),
+      height: Math.max(80, snapPx(card.offsetHeight || Number(stored.height) || 220))
     };
   }
   function storePosition(card, x, y, size, pinned) {
@@ -4170,20 +4298,29 @@ function smFlowLayoutReflow() {
     card.style.zIndex = z;
     layout[key] = { left: Math.round(x), top: Math.round(y), width: Math.round(size.width), height: Math.round(size.height), z: z, pinned: !!pinned };
   }
+  if (window.__smFlowDebug) {
+    console.log("[smFlowReflow] avail=" + avail + " gridS=" + gridS + " gridOn=" + gridOn + " gap=" + gap + " cards=" + cards.length);
+    cards.forEach(function (card) {
+      var key = getKey(card), stored = layout[key] || {};
+      console.log("[smFlowReflow:card] " + key + " stored=" + JSON.stringify(stored) + " rendered=" + card.offsetWidth + "x" + card.offsetHeight);
+    });
+  }
   cards.forEach(function (card) {
     var key = getKey(card), stored = layout[key] || {};
+    if (isHidden(card)) return;
     if (stored.pinned !== true) return;
     var size = dimensions(card, stored);
-    var x = Math.max(0, Math.min(avail - size.width, Number(stored.left) || 0));
-    var y = Math.max(0, Number(stored.top) || 0);
+    var x = snapPx(Math.max(0, Math.min(avail - size.width, Number(stored.left) || 0)));
+    var y = snapPx(Math.max(0, Number(stored.top) || 0));
     storePosition(card, x, y, size, true);
     occupied.push({ left: x, top: y, right: x + size.width, bottom: y + size.height });
   });
   cards.forEach(function (card) {
     var key = getKey(card), stored = layout[key] || {};
+    if (isHidden(card)) return;
     if (stored.pinned === true) return;
     var size = dimensions(card, stored), candidateYs = [0];
-    occupied.forEach(function (rect) { candidateYs.push(rect.bottom + gap); });
+    occupied.forEach(function (rect) { candidateYs.push(snapPx(rect.bottom + gap)); });
     candidateYs = candidateYs.filter(function (value, index, values) { return values.indexOf(value) === index; }).sort(function (a, b) { return a - b; });
     var placed = null;
     candidateYs.some(function (y) {
@@ -4195,11 +4332,12 @@ function smFlowLayoutReflow() {
           if (x < rect.right && x + size.width > rect.left && y < rect.bottom && y + size.height > rect.top) { collision = rect; break; }
         }
         if (!collision) { placed = { left: x, top: y }; return true; }
-        x = collision.right + gap;
+        x = snapPx(collision.right + gap);
       }
       return false;
     });
     if (!placed) placed = { left: 0, top: occupied.reduce(function (bottom, rect) { return Math.max(bottom, rect.bottom); }, 0) + gap };
+    if (window.__smFlowDebug) console.log("[smFlowReflow:place] " + getKey(card) + " size=" + size.width + "x" + size.height + " -> (" + placed.left + "," + placed.top + ")");
     storePosition(card, placed.left, placed.top, size, false);
     occupied.push({ left: placed.left, top: placed.top, right: placed.left + size.width, bottom: placed.top + size.height });
   });
@@ -4261,6 +4399,8 @@ syncSettings();
 updateLockButton();
 updateSnapUI();
 createCards();
+if (!layout.__gapFixV3) { layout.__gapFixV3 = true; smFlowEnabled = true; requestAnimationFrame(smFlowLayoutReflow); }
+if (!layout.__gapFixV4) { layout.__gapFixV4 = true; smFlowEnabled = true; requestAnimationFrame(smFlowLayoutReflow); }
 renderDashboardTabs();
 makeWindowResizable();
 restoreCompactDashboard();
@@ -4270,7 +4410,7 @@ document.addEventListener("visibilitychange", function () { if (!document.hidden
 refresh();
 refreshFpsStatus();
 refreshFpsProcesses();
-setInterval(refreshFpsStatus, 1000);
+setInterval(refreshFpsStatus, 1000); startPowerStatsPolling();
 restartRemotePolling();
 connectWebSocket();
 setInterval(websocketWatchdog, 5000);
