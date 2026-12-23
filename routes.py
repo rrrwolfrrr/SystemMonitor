@@ -35,9 +35,11 @@ from storage import (
     get_presets,
     get_profile,
     get_themes,
+    get_window_state,
     save_presets,
     save_profile,
     save_themes,
+    save_window_state,
 )
 from system_detect import get_all_diagnostics
 from diagnostic_snapshot import collect_snapshot, _dll_inventory
@@ -54,6 +56,7 @@ def register_routes(
     libre_instance,
     socketio_instance=None,
     fps_monitor_instance=None,
+    power_stats_instance=None,
 ):
     """Регистрирует все маршруты Flask."""
     global app, cache, libre
@@ -163,6 +166,39 @@ def register_routes(
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(status)
+
+    @app.route('/api/power-stats')
+    def power_stats_get():
+        """Статистика энергопотребления: avg/max/min по датчикам за период."""
+        if power_stats_instance is None:
+            return jsonify({"error": "Сбор статистики энергопотребления не запущен"}), 503
+        period = request.args.get("period", "day")
+        try:
+            return jsonify(power_stats_instance.get_stats(period))
+        except Exception as exc:
+            return jsonify({"error": "Не удалось получить статистику: {}".format(exc)}), 500
+
+    @app.route('/api/power-stats/config', methods=['POST'])
+    def power_stats_config():
+        """Настройки сбора: включение, интервал, список датчиков."""
+        if power_stats_instance is None:
+            return jsonify({"error": "Сбор статистики энергопотребления не запущен"}), 503
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "Ожидался JSON-объект с настройками"}), 400
+        config = power_stats_instance.configure(payload)
+        if config is None:
+            return jsonify({"error": "Настройки имеют неверный формат"}), 400
+        return jsonify(config)
+
+    @app.route('/api/power-stats/reset', methods=['POST'])
+    def power_stats_reset():
+        """Полная очистка истории статистики энергопотребления."""
+        if power_stats_instance is None:
+            return jsonify({"error": "Сбор статистики энергопотребления не запущен"}), 503
+        if not power_stats_instance.reset():
+            return jsonify({"error": "Не удалось очистить историю"}), 500
+        return jsonify({"status": "ok"})
 
     @app.route('/api/remote-stats', methods=['POST'])
     def remote_stats():
@@ -696,6 +732,33 @@ loadLogs();
                 save_profile(data)
                 return jsonify({"status": "ok"})
             return jsonify({"error": "Неверный формат"}), 400
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
+    @app.route('/api/window-state', methods=['GET'])
+    def api_get_window_state():
+        try:
+            return jsonify(get_window_state())
+        except Exception as e:
+            return jsonify({"error": str(e)}), 500
+
+    @app.route('/api/window-state', methods=['POST'])
+    def api_save_window_state():
+        try:
+            data = request.get_json(silent=True) or {}
+            # Фронтенд отправляет только размер; позицию и развёрнутость
+            # сохраняем нативно (main.py), поэтому недостающие поля
+            # берём из уже сохранённого состояния, чтобы не затирать их.
+            current = get_window_state()
+            if save_window_state(
+                data.get("width"),
+                data.get("height"),
+                data.get("x", current.get("x")),
+                data.get("y", current.get("y")),
+                data.get("maximized", current.get("maximized")),
+            ):
+                return jsonify({"status": "ok"})
+            return jsonify({"error": "Неверный размер окна"}), 400
         except Exception as e:
             return jsonify({"error": str(e)}), 500
 

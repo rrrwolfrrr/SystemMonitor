@@ -106,3 +106,65 @@ def get_profile():
 def save_profile(profile):
     """Сохраняет профиль пользователя."""
     _write_json("profile.json", profile)
+
+
+# --- Размер окна Dashboard ---
+
+WINDOW_MIN_WIDTH = 700
+WINDOW_MIN_HEIGHT = 450
+WINDOW_MAX_WIDTH = 16384
+WINDOW_MAX_HEIGHT = 16384
+
+
+def get_window_state():
+    """Возвращает сохранённое состояние окна Dashboard:
+    {"width": ..., "height": ..., "x": ..., "y": ..., "maximized": ...}."""
+    state = _read_json("window_state.json", {})
+    if not isinstance(state, dict):
+        return {}
+    return {
+        "width": state.get("width"),
+        "height": state.get("height"),
+        "x": state.get("x"),
+        "y": state.get("y"),
+        "maximized": state.get("maximized"),
+    }
+
+
+def save_window_state(width, height, x=None, y=None, maximized=None):
+    """Сохраняет размер и позицию окна Dashboard.
+
+    Значения ограничиваются разумным диапазоном; x/y могут быть отрицательными
+    (второй монитор слева или выше основного). maximized=None означает
+    «состояние неизвестно» и не записывается в файл."""
+    try:
+        width = int(width)
+        height = int(height)
+    except (TypeError, ValueError):
+        return False
+    if width < WINDOW_MIN_WIDTH or height < WINDOW_MIN_HEIGHT:
+        return False
+    width = min(width, WINDOW_MAX_WIDTH)
+    height = min(height, WINDOW_MAX_HEIGHT)
+    saved_x = None
+    saved_y = None
+    if x is not None:
+        try:
+            saved_x = int(x)
+        except (TypeError, ValueError):
+            saved_x = None
+    if y is not None:
+        try:
+            saved_y = int(y)
+        except (TypeError, ValueError):
+            saved_y = None
+    if saved_x is not None and abs(saved_x) > WINDOW_MAX_WIDTH:
+        saved_x = None
+    if saved_y is not None and abs(saved_y) > WINDOW_MAX_HEIGHT:
+        saved_y = None
+    saved_max = bool(maximized) if maximized is not None else None
+    state = {"width": width, "height": height, "x": saved_x, "y": saved_y}
+    if saved_max is not None:
+        state["maximized"] = saved_max
+    _write_json("window_state.json", state)
+    return True

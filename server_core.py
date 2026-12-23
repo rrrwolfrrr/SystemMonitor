@@ -26,6 +26,7 @@ from utils import get_psutil_data, parse_libre_data
 from logging_setup import configure_logging
 from network_utils import get_local_ip
 from providers import get_smart_status
+from power_stats import PowerStatsCollector
 
 
 def resource_path(relative_path):
@@ -71,6 +72,10 @@ cache = Cache(
     db_write_interval=getattr(Config, "DB_WRITE_INTERVAL", 5),
     db_batch_size=getattr(Config, "DB_BATCH_SIZE", 10)
 )
+
+# --- Сборщик статистики энергопотребления ---
+
+power_stats_collector = PowerStatsCollector()
 
 # --- WebSocket клиенты ---
 
@@ -202,6 +207,13 @@ def background_updater():
                     finally:
                         stage_times["LHM"] = time.monotonic() - stage_started_at
 
+                    # Сохранение замеров энергопотребления (если включено)
+                    try:
+                        if libre_data:
+                            power_stats_collector.sample(libre_data.get("raw_sensors"))
+                    except Exception as e:
+                        logger.debug(f"power-stats: пропущен замер: {e}")
+
                     # Сбор данных из psutil
                     stage_started_at = time.monotonic()
                     try:
@@ -271,10 +283,14 @@ def stop_lifecycle():
         cache.close()
     if libre:
         libre.close()
+    try:
+        power_stats_collector.flush()
+    except Exception as e:
+        logger.debug(f"power-stats: flush при остановке: {e}")
 
 # --- Регистрация маршрутов ---
 
-register_routes(app, cache, libre, None, fps_monitor)
+register_routes(app, cache, libre, None, fps_monitor, power_stats_collector)
 
 
 # --- Запуск сервера ---

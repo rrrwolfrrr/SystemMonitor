@@ -15,6 +15,7 @@ import webbrowser
 from logging_setup import configure_logging
 from config import Config
 from network_utils import get_local_ip
+from storage import get_window_state, save_window_state
 
 # Настройка логирования
 configure_logging(Config.LOG_FILE, Config.DEBUG)
@@ -288,19 +289,159 @@ def open_dashboard_in_browser():
         logger.error("Не удалось открыть Dashboard в браузере: %s", url)
 
 
+# ============================================================
+# JS-МОСТ ДЛЯ ОКНА WEBVIEW2: ВЫБОР ФАЙЛОВ ТЕМ
+# ============================================================
+
+MAX_THEME_FILES_FROM_FOLDER = 100
+MAX_THEME_FILE_BYTES = 2 * 1024 * 1024
+
+
+class DashboardThemeBridge:
+    """JS API для дашборда в окне WebView2.
+
+    В окне WebView2 нажатие на скрытый <input type="file"> не открывает диалог
+    выбора файла (известное ограничение pywebview). Поэтому кнопки импорта тем
+    в приложении вызывают методы этого моста: Python открывает нативный диалог,
+    читает содержимое файлов и передаёт его JavaScript страницы.
+    В обычном браузере мост недоступен, и дашборд использует стандартный input.
+    """
+
+    def __init__(self, webview_module, get_window):
+        self._webview = webview_module
+        self._get_window = get_window
+
+    def _show_dialog(self, dialog_type, file_types=()):
+        window = self._get_window()
+        if window is None:
+            return None
+        try:
+            return window.create_file_dialog(
+                dialog_type, file_types=tuple(file_types)
+            )
+        except Exception:
+            logger.exception("Не удалось открыть диалог выбора файлов")
+            return None
+
+    @staticmethod
+    def _read_text(path):
+        for encoding in ("utf-8-sig", "cp1251"):
+            try:
+                with open(path, "r", encoding=encoding) as handle:
+                    return handle.read()
+            except UnicodeDecodeError:
+                continue
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            return handle.read()
+
+    def pickThemeFile(self, extensions=None):
+        """Открывает диалог выбора файла и возвращает {files: [{name, content}]}."""
+        exts = []
+        for ext in (extensions or ["css", "js", "json"]):
+            ext = str(ext).lower().lstrip(".")
+            if ext and ext not in exts:
+                exts.append(ext)
+        if not exts:
+            exts = ["css", "js", "json"]
+        patterns = ";".join("*." + ext for ext in exts)
+        file_types = [
+            "Theme files (*.{};*.*)".format(patterns),
+            "All files (*.*)",
+        ]
+        paths = self._show_dialog(self._webview.FileDialog.OPEN, file_types)
+        if not paths:
+            return {"files": []}
+        path = paths[0]
+        try:
+            content = self._read_text(path)
+        except OSError:
+            logger.exception("Не удалось прочитать файл темы: %s", path)
+            return {"files": [], "error": "Не удалось прочитать файл"}
+        return {"files": [{"name": os.path.basename(path), "content": content}]}
+
+    def pickThemeFolder(self):
+        """Открывает диалог выбора папки и возвращает все .css/.js файлы в ней."""
+        paths = self._show_dialog(self._webview.FileDialog.FOLDER)
+        if not paths:
+            return {"files": []}
+        folder = paths[0] if isinstance(paths, (list, tuple)) else paths
+        files = []
+        try:
+            for root, _dirs, names in os.walk(folder):
+                for name in sorted(names):
+                    if len(files) >= MAX_THEME_FILES_FROM_FOLDER:
+                        break
+                    if not name.lower().endswith((".css", ".js")):
+                        continue
+                    full_path = os.path.join(root, name)
+                    try:
+                        if os.path.getsize(full_path) > MAX_THEME_FILE_BYTES:
+                            continue
+                        files.append({
+                            "name": name,
+                            "content": self._read_text(full_path),
+                        })
+                    except OSError:
+                        continue
+                if len(files) >= MAX_THEME_FILES_FROM_FOLDER:
+                    break
+        except Exception:
+            logger.exception("Не удалось прочитать папку тем: %s", folder)
+        return {"files": files}
+
+
 def _create_dashboard_window(webview, auto_open):
     """Create the WebView2 host and keep its profile in the user data folder."""
     global dashboard_window
     profile_dir = os.path.join(os.path.dirname(Config.DB_FILE), "WebView2")
     os.makedirs(profile_dir, exist_ok=True)
+    # Восстанавливаем сохранённые пользователем размер, позицию и развёрнутость окна.
+    width, height = 1280, 800
+    x = y = None
+    maximized = False
+    try:
+        state = get_window_state()
+        saved_w, saved_h = state.get("width"), state.get("height")
+        if isinstance(saved_w, int) and isinstance(saved_h, int) \
+                and 700 <= saved_w <= 8192 and 450 <= saved_h <= 8192:
+            width, height = saved_w, saved_h
+            logger.info("Размер окна Dashboard восстановлен: %s×%s", width, height)
+        if state.get("maximized"):
+            # Развёрнутое на весь экран окно восстанавливаем развёрнутым —
+            # оно не может «съехать» на второй монитор.
+            maximized = True
+            logger.info("Окно Dashboard восстановлено развёрнутым")
+        else:
+            saved_x, saved_y = state.get("x"), state.get("y")
+            if isinstance(saved_x, int) and isinstance(saved_y, int) \
+                    and abs(saved_x) <= 16384 and abs(saved_y) <= 16384:
+                x, y = saved_x, saved_y
+                logger.info("Позиция окна Dashboard восстановлена: x=%s, y=%s", x, y)
+    except Exception:
+        logger.debug("Не удалось прочитать сохранённое состояние окна", exc_info=True)
+
+    window_kwargs = {
+        "width": width,
+        "height": height,
+        "min_size": (700, 450),
+        "hidden": not auto_open,
+    }
+    if maximized:
+        window_kwargs["maximized"] = True
+    elif x is not None and y is not None:
+        window_kwargs["x"] = x
+        window_kwargs["y"] = y
+
     dashboard_window = webview.create_window(
         "SystemMonitor — Dashboard",
         f"http://localhost:{Config.SERVER_PORT}/dashboard?embedded=1",
-        width=1280,
-        height=800,
-        min_size=(700, 450),
-        hidden=not auto_open,
+        js_api=DashboardThemeBridge(webview, lambda: dashboard_window),
+        **window_kwargs,
     )
+
+    # Фоновый поток сохраняет геометрию окна (позиция, размер, развёрнутость),
+    # чтобы после перезапуска оно вернулось на то же место на том же мониторе.
+    _start_window_geometry_persist(dashboard_window)
 
     def hide_dashboard_on_close():
         if tray_available:
@@ -310,6 +451,60 @@ def _create_dashboard_window(webview, auto_open):
 
     dashboard_window.events.closing += hide_dashboard_on_close
     return profile_dir
+
+
+def _read_native_window_geometry(window):
+    """Читает геометрию окна Dashboard напрямую из WinForms (логические пиксели).
+
+    Возвращает (width, height, x, y, maximized) или None, если окно ещё не
+    отображено. Координаты отрицательные допустимы (второй монитор слева).
+    """
+    uid = getattr(window, "uid", None)
+    if uid is None:
+        return None
+    from webview.platforms import winforms
+    inst = winforms.BrowserView.instances.get(uid)
+    if inst is None:
+        return None
+    scale = getattr(inst, "_scale", 1.0) or 1.0
+    # WindowState: 0 = Normal, 1 = Minimized, 2 = Maximized
+    state_value = int(inst.WindowState)
+    if state_value == 1:
+        return None  # свёрнуто — не сохраняем
+    maximized = state_value == 2
+    return (
+        int(inst.Size.Width / scale),
+        int(inst.Size.Height / scale),
+        int(inst.Left / scale),
+        int(inst.Top / scale),
+        maximized,
+    )
+
+
+def _persist_window_geometry_once(window, last):
+    """Один шаг сохранения: читает геометрию и пишет её при изменении.
+
+    Возвращает состояние «последнего сохранённого» снимка геометрии.
+    """
+    geometry = _read_native_window_geometry(window)
+    if geometry is None or geometry == last:
+        return last
+    save_window_state(*geometry)
+    return geometry
+
+
+def _start_window_geometry_persist(window, interval=2.0):
+    """Запускает фоновое сохранение геометрии окна при изменениях."""
+    def loop():
+        last = None
+        while True:
+            time.sleep(interval)
+            try:
+                last = _persist_window_geometry_once(window, last)
+            except Exception:
+                logger.debug("Не удалось сохранить геометрию окна", exc_info=True)
+
+    threading.Thread(target=loop, daemon=True, name="window-geometry-persist").start()
 
 
 def _show_webview_fallback(error):

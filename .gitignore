@@ -100,3 +100,22 @@ env/
 /*.exe
 !/PresentMon-2.6.0-x64.exe
 .andromity/
+
+# Node (jsdom for dashboard UI tests)
+node_modules/
+
+# Local scratch and one-off scripts
+/Log/
+/apply_*.py
+/_probe_lhm.py
+/pasted-message-*.txt
+/.clinerules/
+/.copilot-preview-check*/
+/.copilot-*.png
+
+# Personal notes and stray copies
+/КАРТА_ПРОЕКТА.md
+/AI_MEMORY — копия.md
+/installer — копия.iss
+/gitignore
+/— копия.gitignore
